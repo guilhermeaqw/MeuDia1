@@ -22,7 +22,7 @@ public class Rate { public string project,section; public decimal amount; }
 // A null section identifies the project header. Empty names are valid for unassigned tasks.
 public class FoldPreference { public string project,section; public bool closed; }
 public class Data {
- public int desktopDim=14;
+ public int desktopDim=14,shadow=75;
  public bool dockEnabled=true;
  public List<string> dockApps;
  public string dockScreen="";
@@ -235,6 +235,7 @@ class Dia {
  foreach(Job t in Peers(project,part))t.price=value;
  }
  void Migrate(){
+ if(Array.IndexOf(shadowSteps,d.shadow)<0)d.shadow=75;
  if(Array.IndexOf(dimLevels,d.desktopDim)<0)d.desktopDim=14;
  if(Array.IndexOf(finishes,d.background)<0)d.background=finishes[0];
  if(d.folds==null)d.folds=new List<FoldPreference>();
@@ -444,7 +445,7 @@ class Dia {
  h=Math.Max((int)(MinHeight*dpi),Math.Min(h,bounds.Bottom-y));
  if(width==w&&height==h)return;
  if(source!=null&&!SetWindowPos(source.Handle,IntPtr.Zero,0,0,w,h,0x16))return;
- width=w;height=h;FitPanel();
+ width=w;height=h;FitPanel();PositionShadow();
  }
  Grid Frame(Border card){
  var box=new Grid();box.Children.Add(card);
@@ -942,7 +943,7 @@ class Dia {
 
  [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr w,ref Pt p);
  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
- static void Log(string msg){try{File.AppendAllText(Path.Combine(Path.GetTempPath(),"MeuDia30.log"),msg+Environment.NewLine);}catch{}}
+ static void Log(string msg){try{File.AppendAllText(Path.Combine(Path.GetTempPath(),"MeuDia31.log"),msg+Environment.NewLine);}catch{}}
  static Screen Target(){
  Screen other=null;
  foreach(var m in Screen.AllScreens){
@@ -1047,6 +1048,86 @@ class Dia {
  IntPtr shade=IntPtr.Zero;
  static readonly int[] dimLevels={0,8,14,22,32};
  static readonly string[] dimLabels={"Desligado","Suave · 8%","Leve · 14%","Médio · 22%","Intenso · 32%"};
+ // Paint the penumbra with eight frozen gradients. Moving the panel only moves
+ // the backing window, without filtering or re-rendering its live contents.
+ class PanelShadow:FrameworkElement{
+ const double span=62;
+ static readonly Brush[] edges=BuildEdges();
+ static Brush[] BuildEdges(){
+ var ramps=new GradientStopCollection();
+ for(int i=0;i<=62;i++){
+ double distance=i-24;
+ double alpha=.52/(1+Math.Exp(distance/8))+.22/(1+Math.Exp((distance+1)/2.5));
+ ramps.Add(new GradientStop(Color.FromArgb(i==62?(byte)0:(byte)Math.Round(255*alpha),0,0,0),i/span));
+ }
+ ramps.Freeze();
+ var brushes=new Brush[9];
+ for(int y=0;y<3;y++)for(int x=0;x<3;x++){
+ int n=y*3+x;
+ var center=new Point(x==0?1:0,y==0?1:0);
+ if(n==4)brushes[n]=new SolidColorBrush(ramps[0].Color);
+ else if(x==1||y==1){
+ var end=new Point(x==1?center.X:1-center.X,y==1?center.Y:1-center.Y);
+ brushes[n]=new LinearGradientBrush(ramps,center,end);
+ }else brushes[n]=new RadialGradientBrush(ramps){Center=center,GradientOrigin=center,RadiusX=1,RadiusY=1};
+ brushes[n].Freeze();
+ }
+ return brushes;
+ }
+ public PanelShadow(){IsHitTestVisible=false;RenderOptions.SetEdgeMode(this,EdgeMode.Aliased);}
+ protected override void OnRender(DrawingContext dc){
+ if(RenderSize.Width<2*span||RenderSize.Height<2*span)return;
+ double[] xs={0,span,RenderSize.Width-span,RenderSize.Width};
+ double[] ys={0,span,RenderSize.Height-span,RenderSize.Height};
+ for(int row=0;row<3;row++)for(int col=0;col<3;col++){
+ dc.DrawRectangle(edges[row*3+col],null,new Rect(xs[col],ys[row],xs[col+1]-xs[col],ys[row+1]-ys[row]));
+ }
+ }
+ }
+ HwndSource shadowWindow;
+ void ClearShadow(){
+ if(shadowWindow!=null&&!shadowWindow.IsDisposed)shadowWindow.Dispose();
+ shadowWindow=null;
+ }
+ void PositionShadow(){
+ if(d.shadow==0){ClearShadow();return;}
+ if(source==null||source.IsDisposed||host==IntPtr.Zero)return;
+ try{
+ int pad=(int)Math.Round(38*dpi);
+ var p=new Pt{X=x-pad,Y=y-pad+(int)Math.Round(7*dpi)};
+ if(!ScreenToClient(host,ref p))return;
+ int w=width+2*pad,h=height+2*pad;
+ if(shadowWindow==null||shadowWindow.IsDisposed){
+ var settings=new HwndSourceParameters("Meu Dia - Sombra",w,h){
+ ParentWindow=host,WindowStyle=0x48000000,ExtendedWindowStyle=0x08000020,UsesPerPixelTransparency=true
+ };
+ shadowWindow=new HwndSource(settings);
+ shadowWindow.SizeToContent=SizeToContent.Manual;
+ shadowWindow.CompositionTarget.BackgroundColor=Colors.Transparent;
+ shadowWindow.RootVisual=new PanelShadow();
+ Log("Sombra do painel "+d.shadow+"%");
+ }
+ var visual=(PanelShadow)shadowWindow.RootVisual;
+ double opacity=d.shadow/100.0;
+ if(visual.Opacity!=opacity)visual.Opacity=opacity;
+ if(!SetWindowPos(shadowWindow.Handle,source.Handle,p.X,p.Y,w,h,0x50))ClearShadow();
+ }catch(Exception e){ClearShadow();Log("Sombra: "+e.Message);}
+ }
+ static readonly int[] shadowSteps={0,45,75,100};
+ void ShadowMenu(ContextMenu menu){
+ var options=new MenuItem{Header="Sombra do painel"};
+ string[] names={"Desligada","Suave","Difusa","Intensa"};
+ for(int i=0;i<names.Length;i++){
+ int value=shadowSteps[i];
+ var choice=new MenuItem{Header=names[i],IsChecked=d.shadow==value};
+ choice.Click+=delegate{
+ d.shadow=value;PositionShadow();Save();
+ foreach(MenuItem entry in options.Items)entry.IsChecked=entry==choice;
+ };
+ options.Items.Add(choice);
+ }
+ menu.Items.Insert(5,options);
+ }
  void ClearShade(){
  if(shade!=IntPtr.Zero){DestroyWindow(shade);shade=IntPtr.Zero;}
  }
@@ -1088,6 +1169,7 @@ class Dia {
  }
  void MaintainDesktop(){
  KeepClickable(source);KeepClickable(launcher);
+ if(shadowWindow!=null&&!shadowWindow.IsDisposed&&!source.IsDisposed&&GetWindow(source.Handle,2)!=shadowWindow.Handle)PositionShadow();
  if(shade==IntPtr.Zero)return;
  var icons=FindWindowEx(host,IntPtr.Zero,"SysListView32",null);
  if(icons!=IntPtr.Zero&&GetWindow(icons,3)!=shade)ApplyShade();
@@ -1110,6 +1192,7 @@ class Dia {
  if(p.X+width<=0||p.Y+height<=0||p.X>=r.R||p.Y>=r.B)throw new Exception("Monitor fora da área do Explorer.");
  bool first=!IsWindowVisible(source.Handle);x=left;y=top;Crop();
  if(!SetWindowPos(source.Handle,IntPtr.Zero,p.X,p.Y,0,0,first?0x51u:0x15u))throw new Exception("Falha ao posicionar o painel.");
+ PositionShadow();
  }
  System.Windows.Forms.NotifyIcon tray;
  static string current=System.Reflection.Assembly.GetExecutingAssembly().Location;
@@ -1563,7 +1646,7 @@ class Dia {
  InstallUpdate(code);
  }catch(Exception ex){Log(ex.ToString());MessageBox.Show(ex.Message,"Meu Dia");}
  }
- const int ReleaseNumber=30;
+ const int ReleaseNumber=31;
  DispatcherTimer updates=new DispatcherTimer();
  bool checking;
  static dynamic Github(string route){
@@ -1684,7 +1767,7 @@ class Dia {
  var more=Icon("\uE713","Opções",delegate{menu.IsOpen=true;});menu.PlacementTarget=more;more.Height=32;more.ToolTip="Opções";
  more.Background=Brushes.Transparent;
  add=Btn("＋ Nova tarefa",delegate{OpenEditor(null,null,false);},true);add.Background=purple;add.Padding=new Thickness(13,9,13,9);add.FontWeight=FontWeights.SemiBold;add.FontSize=13;
- var newGroup=new MenuItem{Header="Novo projeto"};newGroup.Click+=delegate{OpenEditor(null,null,true);};menu.Items.Insert(0,newGroup);CurrencyMenu(menu);BackgroundMenu(menu);RegisterDock(menu);DimMenu(menu);
+ var newGroup=new MenuItem{Header="Novo projeto"};newGroup.Click+=delegate{OpenEditor(null,null,true);};menu.Items.Insert(0,newGroup);CurrencyMenu(menu);BackgroundMenu(menu);RegisterDock(menu);DimMenu(menu);ShadowMenu(menu);
  date.Foreground=muted;date.FontSize=12;date.Margin=new Thickness(1,1,0,0);
  var heading=new StackPanel();heading.Children.Add(title);heading.Children.Add(date);
   Orb(add);surface=card;card.LayoutTransform=zoomPanel;FitPanel();
@@ -1735,7 +1818,7 @@ class Dia {
  Application.Current.Exit+=delegate{DisposeDock();};
  var checkLayer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};
  checkLayer.Tick+=delegate{MaintainDesktop();};checkLayer.Start();
- Application.Current.Exit+=delegate{checkLayer.Stop();ClearShade();};
+ Application.Current.Exit+=delegate{checkLayer.Stop();ClearShadow();ClearShade();};
  // Wait for Windows to finish a wallpaper or display change before refreshing the cached image.
  var refresh=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(250)};
  refresh.Tick+=delegate{
@@ -1755,7 +1838,7 @@ class Dia {
  Microsoft.Win32.SystemEvents.UserPreferenceChanged-=preference;
  Microsoft.Win32.SystemEvents.DisplaySettingsChanged-=display;
  };
- tray=new System.Windows.Forms.NotifyIcon{Icon=System.Drawing.SystemIcons.Application,Text="Meu Dia 30",Visible=true};
+ tray=new System.Windows.Forms.NotifyIcon{Icon=System.Drawing.SystemIcons.Application,Text="Meu Dia 31",Visible=true};
  var options=new System.Windows.Forms.ContextMenu();
  updates.Interval=TimeSpan.FromMinutes(5);
  updates.Tick+=delegate{CheckUpdates(false);};
@@ -1792,8 +1875,8 @@ class Dia {
  if(!first){MessageBox.Show("Já existe uma versão aberta. Feche MeuDia.exe no Gerenciador de Tarefas e tente novamente.");return;}
  try{
  var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
- app.DispatcherUnhandledException+=(o,e)=>{Log(e.Exception.ToString());MessageBox.Show(e.Exception.Message,"Meu Dia 30");e.Handled=true;app.Shutdown();};instance=new Dia();app.Run();
+ app.DispatcherUnhandledException+=(o,e)=>{Log(e.Exception.ToString());MessageBox.Show(e.Exception.Message,"Meu Dia 31");e.Handled=true;app.Shutdown();};instance=new Dia();app.Run();
  }catch(Exception e){Log(e.ToString());MessageBox.Show(e.Message,"Meu Dia");}
  }}
 }
-// MeuDia-Signature: CV6jhUgv7gvJiG5+vl+0yC77R3aMiA7hpUqmNCyqG0Yh4AQABp4DGmiUHFBc7tnZBoRFGhmg84h/RkW6/zgxf8gz4QNEuUBbGUycp7xxjeoaxbo1gDf3eHYexajlufmmNWG5MQF+HbU3sFPDQ97CSIa9v+wopIy0UTQZdhEMbGYDZz8UOh8wK2LaydFGKPctKMXZbGuPY+4eYOFtK2tY6PyFk0tQUPAJWtFnysDwzCD0EEXCLeUengBWmtOPtI9GPD/DAaHLNd4TH/kEmIsmtPbmyQ72lXwlgfGr3r91aM0Fl+bnlMSh4MCmfuCiWJq8X3txDtNqdE4gQOhD9C7ArbSEQl3t/GQpeGdH1A2MCUFIGFmJeJvA9iok/Q2m94D6YcGcnQOCWR2w0Ld+SIuN7p8smWHJsSIS2m3rqhHAet49b/R7Pk9pp3WULqGumaAurx6s9MQ2g9GA3FZ00smxSCasZnlK8QGywwQFByCOwaczZWhekWcvA4/yVXycAVz3
+// MeuDia-Signature: dJHy1LusYui3SWPZV/Mw/fXSk6W850qLn4mCSVK6drpLK+CIrriNA1nE3P1eASgngoMJ7VnrKDS1GPeNSybVE3stX2GLd/B12e8CCPxGWg77+7R6iJvcC97P99Kp8uhRawudHIAiuVdsVA3jvw2tM82OwQbXdMFtuwx3EhGqSXWwgthRBkhgKm5jyOjSdNCZUroX/goExqJu1PRSTzKzsorNrReEZGrZvWiBiimYvC7BZmJ2zvIXxU8HCsvvmGYIA96uhEbxGXjJXpdEUvyII7NclbIDeVtefzvg8Xyzfn/hvb6U+C35X1b4dfAsHE2XGMqF60z81Ec1IxacK2RddZuCdR4E8SJAZL+B58Ln+7dk3UHH8mbx5Qi0PGVy3AHhhakenaJtUd+AaEyZ7tiUIX+FlVdBF7WDDffcy2OzOWgSKbwrvu5MjME0XclecqF4MF4V6tZQ0MmPpIX8RZdTLAT4TayogBu9j6fXifqWOb9mor+ltJ3jxS46srNobKHt
