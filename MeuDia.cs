@@ -114,7 +114,7 @@ class Dia {
 
  [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr w,ref Pt p);
  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
- static void Log(string msg){try{File.AppendAllText(Path.Combine(Path.GetTempPath(),"MeuDia8.log"),msg+Environment.NewLine);}catch{}}
+ static void Log(string msg){try{File.AppendAllText(Path.Combine(Path.GetTempPath(),"MeuDia10.log"),msg+Environment.NewLine);}catch{}}
  static Screen Target(){
  Screen other=null;
  foreach(var m in Screen.AllScreens){
@@ -220,12 +220,12 @@ class Dia {
  InstallUpdate(code);
  }catch(Exception ex){Log(ex.ToString());MessageBox.Show(ex.Message,"Meu Dia");}
  }
- const int ReleaseNumber=8;
+ const int ReleaseNumber=10;
  DispatcherTimer updates=new DispatcherTimer();
  bool checking;
  static dynamic Github(string route){
  System.Net.ServicePointManager.SecurityProtocol=(System.Net.SecurityProtocolType)3072;
- var req=(System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://api.github.com/repos/guilhermeaqw/MeuDia"+route);
+ var req=(System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://api.github.com/repos/guilhermeaqw/MeuDia1"+route);
  req.UserAgent="MeuDia/"+ReleaseNumber;req.AllowAutoRedirect=false;req.Timeout=15000;req.ReadWriteTimeout=15000;
  using(var res=(System.Net.HttpWebResponse)req.GetResponse())
  using(var input=res.GetResponseStream())
@@ -237,7 +237,7 @@ class Dia {
  }}
  static string FetchUpdate(){
  dynamic repo=Github("");
- if(Convert.ToInt64(repo["id"])!=1515145438L||Convert.ToInt64(repo["owner"]["id"])!=75343039L)throw new IOException("Conta inesperada.");
+ if(Convert.ToInt64(repo["id"])!=1515157677L||Convert.ToInt64(repo["owner"]["id"])!=75343039L)throw new IOException("Conta inesperada.");
  object[] commits=(object[])Github("/commits?sha=main&path=MeuDia.cs&per_page=1");
  if(commits.Length==0)throw new IOException("Ainda não há publicação do MeuDia.cs.");
  dynamic head=commits[0];
@@ -276,7 +276,7 @@ class Dia {
  string dir=Path.Combine(Path.GetDirectoryName(file),"versoes",Guid.NewGuid().ToString("N"));
  Directory.CreateDirectory(dir);
  File.WriteAllText(Path.Combine(dir,"MeuDia.cs"),code);
- File.Copy(Path.Combine(Path.GetDirectoryName(current),"app.manifest"),Path.Combine(dir,"app.manifest"));
+ File.WriteAllText(Path.Combine(dir,"app.manifest"),@"<assembly xmlns=""urn:schemas-microsoft-com:asm.v1"" manifestVersion=""1.0""><compatibility xmlns=""urn:schemas-microsoft-com:compatibility.v1""><application><supportedOS Id=""{4a2f28e3-53b9-4441-ba9c-d69d4a4a6e38}""/><supportedOS Id=""{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}""/></application></compatibility></assembly>");
  string fw=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"Microsoft.NET","Framework","v4.0.30319");
  var info=new System.Diagnostics.ProcessStartInfo(Path.Combine(fw,"csc.exe"),"/win32manifest:app.manifest /nologo /target:winexe /optimize+ /codepage:65001 /lib:\"" + Path.Combine(fw,"WPF") + "\" /r:System.Windows.Forms.dll,System.Drawing.dll,Microsoft.CSharp.dll,PresentationCore.dll,PresentationFramework.dll,WindowsBase.dll,System.Xaml.dll,System.Web.Extensions.dll /out:MeuDia.exe MeuDia.cs");
  info.WorkingDirectory=dir;info.UseShellExecute=false;info.CreateNoWindow=true;info.RedirectStandardOutput=true;
@@ -303,7 +303,8 @@ class Dia {
  title.MouseMove+=delegate{if(title.IsMouseCaptured){Pt pt;GetCursorPos(out pt);Move(ox+pt.X-start.X,oy+pt.Y-start.Y);}};
  title.MouseLeftButtonUp+=delegate{title.ReleaseMouseCapture();Frost();Save();};
  var menu=new ContextMenu();
- var update=new MenuItem{Header="Atualizar e reabrir…"};update.Click+=delegate{UpdateLocal();};menu.Items.Add(update);
+ var online=new MenuItem{Header="Verificar atualizações · v"+ReleaseNumber};online.Click+=delegate{CheckUpdates(true);};menu.Items.Add(online);
+ var update=new MenuItem{Header="Instalar arquivo local…"};update.Click+=delegate{UpdateLocal();};menu.Items.Add(update);
  var restart=new MenuItem{Header="Reabrir"};restart.Click+=delegate{RestartWith(current);};menu.Items.Add(restart);
  var auto=new MenuItem{Header="Iniciar com o Windows"};auto.Click+=delegate{Startup();};menu.Items.Add(auto);
  var quit=new MenuItem{Header="Fechar Meu Dia"};quit.Click+=delegate{Save();if(status.Text=="")Application.Current.Shutdown();};menu.Items.Add(quit);
@@ -334,7 +335,7 @@ class Dia {
  source.Disposed+=delegate{Application.Current.Shutdown();};
  Application.Current.SessionEnding+=delegate{Save();};
  Locate(true);
- tray=new System.Windows.Forms.NotifyIcon{Icon=System.Drawing.SystemIcons.Application,Text="Meu Dia 8",Visible=true};
+ tray=new System.Windows.Forms.NotifyIcon{Icon=System.Drawing.SystemIcons.Application,Text="Meu Dia 10",Visible=true};
  var options=new System.Windows.Forms.ContextMenu();
  updates.Interval=TimeSpan.FromMinutes(5);
  updates.Tick+=delegate{CheckUpdates(false);};
@@ -351,7 +352,7 @@ class Dia {
  };
  options.MenuItems.Add(toggle);
  options.MenuItems.Add("Verificar agora",delegate{CheckUpdates(true);});
- options.MenuItems.Add("Atualizar e reabrir…",delegate{UpdateLocal();});
+ options.MenuItems.Add("Instalar arquivo local…",delegate{UpdateLocal();});
  options.MenuItems.Add("Reposicionar no monitor 2",delegate{Locate(false);});
  options.MenuItems.Add("Fechar Meu Dia",delegate{Save();if(status.Text=="")Application.Current.Shutdown();});
  tray.ContextMenu=options;
@@ -371,7 +372,7 @@ class Dia {
  if(!first){MessageBox.Show("Já existe uma versão aberta. Feche MeuDia.exe no Gerenciador de Tarefas e tente novamente.");return;}
  try{
  var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
- app.DispatcherUnhandledException+=(o,e)=>{Log(e.Exception.ToString());MessageBox.Show(e.Exception.Message,"Meu Dia 8");e.Handled=true;app.Shutdown();};instance=new Dia();app.Run();
+ app.DispatcherUnhandledException+=(o,e)=>{Log(e.Exception.ToString());MessageBox.Show(e.Exception.Message,"Meu Dia 10");e.Handled=true;app.Shutdown();};instance=new Dia();app.Run();
  }catch(Exception e){Log(e.ToString());MessageBox.Show(e.Message,"Meu Dia");}
  }}
 }
