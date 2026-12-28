@@ -22,7 +22,9 @@ public class Rate { public string project,section; public decimal amount; }
 // A null section identifies the project header. Empty names are valid for unassigned tasks.
 public class FoldPreference { public string project,section; public bool closed; }
 public class Data {
- public string sidebar="auto";
+ public bool dockEnabled=true;
+ public List<string> dockApps;
+ public string dockScreen="";
  public string background="lightGlass";
  public List<FoldPreference> folds=new List<FoldPreference>();
  public List<Rate> rates=new List<Rate>();
@@ -45,8 +47,11 @@ class Dia {
  DispatcherTimer saveTimer=new DispatcherTimer(),clock=new DispatcherTimer();
  string day="";
  SolidColorBrush green=new SolidColorBrush(Color.FromRgb(247,248,250));
- Button Btn(string t,Action a,bool main=false,double radius=18){
- var b=new AnimatedButton{Content=t,Padding=new Thickness(9,5,9,5),BorderThickness=new Thickness(0),Background=main?green:new SolidColorBrush(Color.FromArgb(19,255,255,255)),Foreground=main?Ink("#081F1B"):green,Cursor=System.Windows.Input.Cursors.Hand};
+ // WPF templates are immutable after their first use. Share one per shape.
+ readonly Dictionary<double,ControlTemplate> buttonShapes=new Dictionary<double,ControlTemplate>();
+ ControlTemplate ButtonShape(double radius){
+ ControlTemplate template;
+ if(buttonShapes.TryGetValue(radius,out template))return template;
  var frame=new FrameworkElementFactory(typeof(Border));frame.SetValue(Border.CornerRadiusProperty,new CornerRadius(radius));frame.SetValue(Border.BackgroundProperty,new TemplateBindingExtension(Control.BackgroundProperty));frame.SetValue(Border.PaddingProperty,new TemplateBindingExtension(Control.PaddingProperty));
  var presenter=new FrameworkElementFactory(typeof(ContentPresenter));presenter.SetValue(ContentPresenter.ContentProperty,new TemplateBindingExtension(ContentControl.ContentProperty));presenter.SetValue(FrameworkElement.HorizontalAlignmentProperty,new TemplateBindingExtension(Control.HorizontalContentAlignmentProperty));presenter.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);frame.AppendChild(presenter);
  var layers=new FrameworkElementFactory(typeof(Grid));layers.AppendChild(frame);
@@ -56,7 +61,12 @@ class Dia {
  sheen.SetValue(UIElement.OpacityProperty,0.0);
  sheen.SetValue(Border.BackgroundProperty,reflection);
  layers.AppendChild(sheen);
- b.Template=new ControlTemplate(typeof(Button)){VisualTree=layers};
+ template=new ControlTemplate(typeof(Button)){VisualTree=layers};
+ buttonShapes.Add(radius,template);return template;
+ }
+ Button Btn(string t,Action a,bool main=false,double radius=18){
+ var b=new AnimatedButton{Content=t,Padding=new Thickness(9,5,9,5),BorderThickness=new Thickness(0),Background=main?green:Ink("#13FFFFFF"),Foreground=main?Ink("#081F1B"):green,Cursor=System.Windows.Input.Cursors.Hand};
+ b.Template=ButtonShape(radius);
  b.Margin=new Thickness(2,0,0,0);Motion(b);
  b.Click+=delegate{a();};return b;
  }
@@ -132,7 +142,14 @@ class Dia {
  status.Text="";
  }catch(Exception){status.Foreground=Ink("#FF829B");status.Text="Erro ao salvar. Verifique o espaço em disco.";}
  }
- static Brush Ink(string hex){return (Brush)new BrushConverter().ConvertFromString(hex);}
+ static readonly Dictionary<string,Brush> palette=new Dictionary<string,Brush>();
+ static Brush Ink(string hex){
+ Brush brush;
+ if(!palette.TryGetValue(hex,out brush)){
+ brush=(Brush)new BrushConverter().ConvertFromString(hex);brush.Freeze();palette.Add(hex,brush);
+ }
+ return brush;
+ }
  Brush purple=Ink("#70F8D6"),muted=Ink("#CFD1DC");
  string[] colors={"#7DF4DA","#C5A7FF","#FF88B0","#89C4FF","#F9C978"};
  TextBlock percent=new TextBlock(),money=new TextBlock();
@@ -143,13 +160,14 @@ class Dia {
  Border searchBox;
   bool showNotes;
  Button filters;
- Border selector=new Border{Background=new LinearGradientBrush(Color.FromRgb(43,43,48),Color.FromRgb(72,60,172),0),CornerRadius=new CornerRadius(9),Height=34,VerticalAlignment=VerticalAlignment.Top,IsHitTestVisible=false};
+ Border selector=new Border{Background=Ink("#9988FF"),CornerRadius=new CornerRadius(2),Height=3,Width=84,VerticalAlignment=VerticalAlignment.Bottom,HorizontalAlignment=HorizontalAlignment.Left,IsHitTestVisible=false};
  TranslateTransform slide=new TranslateTransform();
  double slideTarget;
  void Shift(){
- double destination=tab*34;
+ for(int i=0;i<tabs.Children.Count;i++)((Button)tabs.Children[i]).Foreground=i==tab?green:muted;
+ double destination=tab*84;
  if(destination==slideTarget)return;slideTarget=destination;
- slide.BeginAnimation(TranslateTransform.YProperty,Settle(destination,295));
+ slide.BeginAnimation(TranslateTransform.XProperty,Settle(destination,255));
  }
  Button Icon(string glyph,string tip,Action click){
  var b=Btn(glyph,click);b.FontFamily=new FontFamily("Segoe MDL2 Assets");b.FontSize=14;b.ToolTip=tip;b.Width=30;b.Height=30;b.Padding=new Thickness(0);b.Background=Brushes.Transparent;b.Foreground=muted;System.Windows.Automation.AutomationProperties.SetName(b,tip);return b;
@@ -354,18 +372,18 @@ class Dia {
  }
  void ResizeBoard(){if(showNotes&&notes.IsKeyboardFocusWithin)notes.BringIntoView();}
  void Mode(bool form){board.ScrollToTop();
- side.Visibility=form?Visibility.Collapsed:Visibility.Visible;
+ topActions.Visibility=tabLine.Visibility=form?Visibility.Collapsed:Visibility.Visible;
  body.Visibility=form?Visibility.Collapsed:Visibility.Visible;
- add.Visibility=moreButton.Visibility=form?Visibility.Collapsed:Visibility.Visible;
+ add.Visibility=form?Visibility.Collapsed:Visibility.Visible;
  status.Foreground=Ink("#FF829B");status.Text="";
  }
- Button moreButton; Border backdrop;
+ Border backdrop;
  string[] fills={"#3F424E","#FFB547","#A68AF9","#38CE9C"};
  string[] inks={"#F3F4FA","#352207","#22143E","#092F25"};
  string[] states={"A fazer","Em curso","Revisão","Concluída"};
  TextBox categoryName=new TextBox(),search=new TextBox();
 
- StackPanel tabs=new StackPanel();
+ StackPanel tabs=new StackPanel{Orientation=Orientation.Horizontal};
  Grid progress=new Grid{Height=6,Margin=new Thickness(0,4,0,12)};
  ScrollViewer board=new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
  Job editing;
@@ -377,105 +395,39 @@ class Dia {
  Border surface;
  ScaleTransform zoomPanel=new ScaleTransform();
  bool resizing;
- class SidePanel:Border{
- public Action<double> WidthChanged;
- protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e){
- base.OnPropertyChanged(e);
- if(e.Property==WidthProperty&&WidthChanged!=null)WidthChanged((double)e.NewValue);
- }
- }
- SidePanel side=new SidePanel{ClipToBounds=true,Background=Ink("#151517"),BorderBrush=Ink("#2CFFFFFF"),BorderThickness=new Thickness(0,0,1,0),CornerRadius=new CornerRadius(23,0,0,23),Padding=new Thickness(8,10,8,10)};
- bool expanded;
- Button sideSwitch;
- StackPanel shortcuts=new StackPanel();
- List<TextBlock> navLabels=new List<TextBlock>();
- Button Nav(string glyph,string text,Action action){
- var b=Btn("",action,false,9);b.ToolTip=text;b.Margin=new Thickness(0);b.Padding=new Thickness(0);b.Height=34;
- b.Background=Brushes.Transparent;b.HorizontalContentAlignment=HorizontalAlignment.Stretch;
- var line=new DockPanel();
- var icon=Label(glyph,15,muted);icon.FontFamily=new FontFamily("Segoe MDL2 Assets");icon.Width=34;icon.TextAlignment=TextAlignment.Center;
- var caption=Label(text,12.5,muted);navLabels.Add(caption);
- line.Children.Add(icon);line.Children.Add(caption);b.Content=line;
- System.Windows.Automation.AutomationProperties.SetName(b,text);
- return b;
- }
- void UpdateSide(){
- if(sideSwitch==null)return;
- foreach(var text in navLabels)text.Visibility=expanded?Visibility.Visible:Visibility.Collapsed;
- sideSwitch.ToolTip=expanded?"Recolher menu":"Expandir menu";
- System.Windows.Automation.AutomationProperties.SetName(sideSwitch,(string)sideSwitch.ToolTip);
- for(int i=0;i<tabs.Children.Count;i++){
- var line=(DockPanel)((Button)tabs.Children[i]).Content;
- foreach(TextBlock label in line.Children)label.Foreground=i==tab?green:muted;
- }
- shortcuts.Visibility=expanded?Visibility.Visible:Visibility.Collapsed;
- }
- Border Rule(){return new Border{Height=1,Margin=new Thickness(5,8,5,8),Background=Ink("#20FFFFFF")};}
- void BuildSide(Button find,Button more){
- var column=new DockPanel();side.Child=column;
- sideSwitch=Btn("",delegate{d.sidebar=expanded?"small":"wide";FitPanel(true);Save();});
- sideSwitch.Height=34;sideSwitch.Background=Brushes.Transparent;sideSwitch.Margin=new Thickness(0);sideSwitch.Padding=new Thickness(0);
- sideSwitch.HorizontalContentAlignment=HorizontalAlignment.Stretch;
- var brand=new DockPanel();sideSwitch.Content=brand;
- var logo=new Grid{Width=34,Height=24};
- var bars=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,RenderTransformOrigin=new Point(.5,.5),RenderTransform=new SkewTransform(-18,0)};
- for(int i=0;i<3;i++)bars.Children.Add(new Border{Width=5,Height=new[]{12,19,15}[i],CornerRadius=new CornerRadius(3),Background=Ink(new[]{"#997EFF","#6F68FF","#61E0BA"}[i]),Margin=new Thickness(1,0,1,0)});
- logo.Children.Add(bars);brand.Children.Add(logo);
- var collapse=Label("\uE76B",10,muted);collapse.FontFamily=new FontFamily("Segoe MDL2 Assets");collapse.Margin=new Thickness(0,0,6,0);navLabels.Add(collapse);DockPanel.SetDock(collapse,Dock.Right);brand.Children.Add(collapse);
- var word=Label("Meu Dia",15,green,true);navLabels.Add(word);brand.Children.Add(word);
- DockPanel.SetDock(sideSwitch,Dock.Top);column.Children.Add(sideSwitch);
- DockPanel.SetDock(more,Dock.Bottom);column.Children.Add(more);
- var items=new StackPanel();var scroll=new ScrollViewer{Content=items,VerticalScrollBarVisibility=ScrollBarVisibility.Hidden,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
- column.Children.Add(scroll);items.Children.Add(Rule());
- find.Background=Ink("#0DFFFFFF");items.Children.Add(find);
- var track=new Grid{Margin=new Thickness(0,8,0,0)};selector.RenderTransform=slide;track.Children.Add(selector);track.Children.Add(tabs);items.Children.Add(track);
- string[] labels={"Todas","Pendentes","Concluídas"};
- string[] icons={"\uE8FD","\uE823","\uE930"};
- for(int i=0;i<3;i++){int k=i;tabs.Children.Add(Nav(icons[i],labels[i],delegate{if(tab==k){board.ScrollToTop();return;}tab=k;Render();EnterList();board.ScrollToTop();}));}
- items.Children.Add(Nav("\uE70B","Notas",delegate{
+ StackPanel topActions=new StackPanel{Orientation=Orientation.Horizontal};
+ Grid tabLine=new Grid{Margin=new Thickness(0,4,0,0)};
+ Border topbar=new Border{Background=Ink("#F2151518"),BorderBrush=Ink("#23FFFFFF"),BorderThickness=new Thickness(0,0,0,1),CornerRadius=new CornerRadius(23,23,0,0),Padding=new Thickness(13,9,13,0)};
+ void BuildTop(StackPanel heading,Button find,Button more){
+ var column=new StackPanel();topbar.Child=column;
+ var header=new DockPanel();column.Children.Add(header);
+ DockPanel.SetDock(topActions,Dock.Right);header.Children.Add(topActions);
+ var notesButton=Icon("\uE70B","Notas",delegate{
  showNotes=!showNotes;FoldMotion(notesArea,!showNotes,null);
  if(showNotes){notes.Focus();notes.Dispatcher.BeginInvoke(DispatcherPriority.Input,new Action(delegate{if(showNotes)notes.BringIntoView();}));}
- }));
- items.Children.Add(Rule());items.Children.Add(filters);
- items.Children.Add(shortcuts);UpdateSide();
+ });
+ foreach(var b in new[]{find,notesButton,more,add})topActions.Children.Add(b);
+ add.Margin=new Thickness(10,0,1,0);
+ var bars=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(3,0,10,0),RenderTransformOrigin=new Point(.5,.5),RenderTransform=new SkewTransform(-18,0)};
+ for(int i=0;i<3;i++)bars.Children.Add(new Border{Width=5,Height=new[]{12,19,15}[i],CornerRadius=new CornerRadius(3),Background=Ink(new[]{"#997EFF","#6F68FF","#61E0BA"}[i]),Margin=new Thickness(1,0,1,0)});
+ header.Children.Add(bars);header.Children.Add(heading);
+ tabs.HorizontalAlignment=HorizontalAlignment.Left;selector.RenderTransform=slide;tabLine.Children.Add(selector);tabLine.Children.Add(tabs);
+ string[] labels={"Todas","Pendentes","Concluídas"};
+ for(int i=0;i<3;i++){
+ int k=i;
+ var b=Btn(labels[i],delegate{if(tab==k){board.ScrollToTop();return;}tab=k;Render();EnterList();board.ScrollToTop();},false,7);
+ b.Margin=new Thickness(0);b.Width=84;b.Height=34;b.FontSize=12.5;b.Padding=new Thickness(2,2,2,5);b.Background=Brushes.Transparent;
+ tabs.Children.Add(b);
  }
- void ProjectLinks(List<string> groups){
- shortcuts.Children.Clear();
- int i=0;
- foreach(string group in groups){
- if(group=="")continue;
- string key=group;
- var link=Btn("",delegate{Filter(Same(selectedCat,key)?null:key,null);},false,8);
- link.ToolTip=group;link.Height=29;link.Margin=new Thickness(0);link.Padding=new Thickness(0);
- link.HorizontalContentAlignment=HorizontalAlignment.Stretch;link.Background=Same(selectedCat,key)?Ink("#20FFFFFF"):Brushes.Transparent;
- var line=new DockPanel();line.Children.Add(new Border{Width=7,Height=7,CornerRadius=new CornerRadius(2),Margin=new Thickness(13,0,13,0),Background=Ink(colors[i++%colors.Length])});
- line.Children.Add(Label(group,12,Same(selectedCat,key)?green:muted));link.Content=line;shortcuts.Children.Add(link);
+ filters.HorizontalAlignment=HorizontalAlignment.Right;filters.VerticalAlignment=VerticalAlignment.Center;
+ filters.Foreground=purple;filters.FontSize=12;filters.Background=Brushes.Transparent;
+ tabLine.Children.Add(filters);column.Children.Add(tabLine);
  }
- }
- void ScaleToSide(double current){
- // Keep the physical bounds fixed while the sidebar and content share the available width.
+ void FitPanel(){
  double w=width/dpi,h=height/dpi;
- double z=Math.Min(1,w/(408+76*(current-52)/92));
+ double z=Math.Min(1,w/408.0);
  zoomPanel.ScaleX=zoomPanel.ScaleY=z;
  surface.Width=w/z;surface.Height=h/z;
- }
- void FitPanel(bool animate=false){
- double w=width/dpi,h=height/dpi;
- bool wide=d.sidebar=="wide"||(d.sidebar!="small"&&w>=484);
- double from=side.Width,to=wide?144:52;
- side.WidthChanged=ScaleToSide;
- side.BeginAnimation(FrameworkElement.WidthProperty,null);
- side.Width=to;
- if(wide!=expanded){expanded=wide;UpdateSide();}
- if(animate&&SystemParameters.ClientAreaAnimation&&!double.IsNaN(from)&&Math.Abs(from-to)>1){
- var move=Ease(to,wide?270:220);move.From=from;move.FillBehavior=FillBehavior.Stop;
- side.BeginAnimation(FrameworkElement.WidthProperty,move);
- if(wide){
- foreach(var label in navLabels)FadeIn(label,65);
- FadeIn(shortcuts,85);
- }
- }
- ScaleToSide(side.Width);
  d.panelW=w;d.panelH=h;
  cropX=int.MinValue;Crop();
  }
@@ -634,10 +586,17 @@ class Dia {
  string detail=(j.daily?"Diária   ":"")+(j.price>0?Cash(j.price):"");
  if(detail!="")line.Children.Add(Label(detail,11,muted));
  var edit=Btn("",delegate{OpenEditor(j,j.category,false);});edit.Content=line;edit.HorizontalContentAlignment=HorizontalAlignment.Stretch;edit.Background=Brushes.Transparent;edit.Padding=new Thickness(3);edit.ToolTip="Editar tarefa ou trocar projeto";
- var choice=AnimatedMenu();
- for(int i=0;i<4;i++){int k=i;var entry=new MenuItem{Header=states[k],IsChecked=stage==k};
- entry.Click+=delegate{j.stage=k==3?0:k;j.done=k==3?day:"";TaskChanged(j);};choice.Items.Add(entry);}
- var pill=Btn(states[stage],delegate{choice.IsOpen=true;},false,5);pill.Width=79;pill.Height=25;pill.FontSize=12;choice.PlacementTarget=pill;
+ Button pill=null;
+ pill=Btn(states[stage],delegate{
+ var choice=AnimatedMenu();choice.PlacementTarget=pill;
+ for(int i=0;i<4;i++){
+ int k=i;var entry=new MenuItem{Header=states[k],IsChecked=stage==k};
+ entry.Click+=delegate{j.stage=k==3?0:k;j.done=k==3?day:"";TaskChanged(j);};
+ choice.Items.Add(entry);
+ }
+ choice.IsOpen=true;
+ },false,5);
+ pill.Width=79;pill.Height=25;pill.FontSize=12;
  pill.Padding=new Thickness(4,2,4,2);pill.FontWeight=FontWeights.SemiBold;pill.Foreground=Ink(inks[stage]);pill.Background=Ink(fills[stage]);pill.ToolTip="Mudar status";
  var done=Icon(stage==3?"\uE73E":"\uE739",stage==3?"Reabrir tarefa":"Concluir tarefa",delegate{
  j.done=Done(j)?"":day;TaskChanged(j);});done.Foreground=stage==3?Ink("#61F3C1"):Ink("#8693AA");done.FontSize=16;
@@ -865,8 +824,8 @@ class Dia {
 
 
  money.Text=total>0?Cash(total)+" hoje":"";money.ToolTip=money.Text;summary.ToolTip=summary.Text;
- UpdateSide();Shift();
- var groups=Values(null);ProjectLinks(groups);groups.Add("");
+ Shift();
+ var groups=Values(null);groups.Add("");
  string q=search.Text.Trim();int index=0;
   var byProject=new Dictionary<string,List<Job>>(StringComparer.OrdinalIgnoreCase);
  foreach(Job task in d.jobs){
@@ -981,7 +940,7 @@ class Dia {
 
  [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr w,ref Pt p);
  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
- static void Log(string msg){try{File.AppendAllText(Path.Combine(Path.GetTempPath(),"MeuDia26.log"),msg+Environment.NewLine);}catch{}}
+ static void Log(string msg){try{File.AppendAllText(Path.Combine(Path.GetTempPath(),"MeuDia27.log"),msg+Environment.NewLine);}catch{}}
  static Screen Target(){
  Screen other=null;
  foreach(var m in Screen.AllScreens){
@@ -1078,15 +1037,15 @@ class Dia {
  if(!IsWindowVisible(source.Handle))throw new Exception("O Windows ocultou o painel. Verifique se os ícones da área de trabalho estão visíveis.");
  }
  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr w,int command);
- void KeepClickable(){
+ void KeepClickable(HwndSource window){
  // The Explorer icon list can move above the gadget after a desktop refresh.
  // Raise only within the desktop parent, never above application windows.
- if(source==null||source.IsDisposed||host==IntPtr.Zero)return;
+ if(window==null||window.IsDisposed||host==IntPtr.Zero)return;
  var icons=FindWindowEx(host,IntPtr.Zero,"SysListView32",null);
  if(icons==IntPtr.Zero)return;
- for(var w=GetWindow(source.Handle,3);w!=IntPtr.Zero;w=GetWindow(w,3)){
+ for(var w=GetWindow(window.Handle,3);w!=IntPtr.Zero;w=GetWindow(w,3)){
  if(w!=icons)continue;
- SetWindowPos(source.Handle,IntPtr.Zero,0,0,0,0,0x13);
+ SetWindowPos(window.Handle,IntPtr.Zero,0,0,0,0,0x13);
  break;
  }
  }
@@ -1099,6 +1058,213 @@ class Dia {
  }
  System.Windows.Forms.NotifyIcon tray;
  static string current=System.Reflection.Assembly.GetExecutingAssembly().Location;
+ // The launcher is a second desktop surface on the existing WPF dispatcher.
+ HwndSource launcher;
+ const double Slot=55;
+ const int MaxApps=18;
+ double dockScale=1;
+ readonly List<DockItem> launchers=new List<DockItem>();
+ class DockItem{
+ public ScaleTransform zoom=new ScaleTransform();
+ public TranslateTransform lift=new TranslateTransform();
+ public double target,current;
+ }
+ bool animatingDock;
+ double pointerX=double.NaN;
+ long lastFrame;
+ void StopDockMotion(){
+ if(animatingDock)CompositionTarget.Rendering-=DockFrame;
+ animatingDock=false;lastFrame=0;
+ }
+ void AimDock(double pointer){
+ if(Math.Abs(pointer-pointerX)<.4)return;
+ pointerX=pointer;
+ for(int i=0;i<launchers.Count;i++){
+ double distance=Math.Abs(pointer-(i+.5)*Slot)/Slot;
+ launchers[i].target=distance>=1.65?0:.5+.5*Math.Cos(distance*Math.PI/1.65);
+ }
+ if(!animatingDock){animatingDock=true;CompositionTarget.Rendering+=DockFrame;}
+ }
+ void DockFrame(object sender,EventArgs args){
+ long now=System.Diagnostics.Stopwatch.GetTimestamp();
+ double seconds=lastFrame==0?.016:(double)(now-lastFrame)/System.Diagnostics.Stopwatch.Frequency;
+ lastFrame=now;
+ double mix=SystemParameters.ClientAreaAnimation?1-Math.Exp(-seconds*22):1;
+ bool moving=false;
+ foreach(var item in launchers){
+ double value=item.current+(item.target-item.current)*mix;
+ if(Math.Abs(item.target-value)<.002)value=item.target;else moving=true;
+ if(item.current==value)continue;
+ item.current=value;
+ item.zoom.ScaleX=item.zoom.ScaleY=1+.34*value;
+ item.lift.Y=-13*value;
+ }
+ if(!moving)StopDockMotion();
+ }
+ Screen DockScreen(){
+ Screen first=null;
+ foreach(var m in Screen.AllScreens){
+ if(Same(m.DeviceName,d.dockScreen))return m;
+ if(m.DeviceName.EndsWith(@"\DISPLAY1",StringComparison.OrdinalIgnoreCase))first=m;
+ }
+ return first??Screen.PrimaryScreen;
+ }
+ void DefaultApps(){
+ if(d.dockApps!=null){
+ d.dockApps.RemoveAll(a=>!AppPath(a));
+ if(d.dockApps.Count>MaxApps)d.dockApps.RemoveRange(MaxApps,d.dockApps.Count-MaxApps);
+ return;
+ }
+ d.dockApps=new List<string>();
+ string win=Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+ string sys=Environment.GetFolderPath(Environment.SpecialFolder.System);
+ foreach(string path in new[]{Path.Combine(win,"explorer.exe"),Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),@"Microsoft\Edge\Application\msedge.exe"),Path.Combine(sys,"notepad.exe"),Path.Combine(sys,"calc.exe")})
+ if(File.Exists(path))d.dockApps.Add(path);
+ }
+ static bool AppPath(string path){
+ if(String.IsNullOrWhiteSpace(path)||path.Length<4||path[1]!=':'||!Path.IsPathRooted(path))return false;
+ string ext=Path.GetExtension(path);
+ return Same(ext,".exe")||Same(ext,".lnk");
+ }
+ string AppName(string path){
+ string n=Path.GetFileNameWithoutExtension(path);
+ switch(n.ToLowerInvariant()){
+ case "explorer":return "Explorador de Arquivos";
+ case "msedge":return "Microsoft Edge";
+ case "notepad":return "Bloco de Notas";
+ case "calc":return "Calculadora";
+ default:return n;
+ }
+ }
+ readonly Dictionary<string,BitmapSource> appImages=new Dictionary<string,BitmapSource>(StringComparer.OrdinalIgnoreCase);
+ FrameworkElement AppImage(string path){
+ try{
+ BitmapSource bitmap;
+ if(!appImages.TryGetValue(path,out bitmap)){
+ using(var icon=System.Drawing.Icon.ExtractAssociatedIcon(path)){
+ if(icon==null)throw new IOException();
+ bitmap=Imaging.CreateBitmapSourceFromHIcon(icon.Handle,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions());
+ bitmap.Freeze();appImages[path]=bitmap;
+ }}
+ var image=new System.Windows.Controls.Image{Source=bitmap,Width=34,Height=34};
+ RenderOptions.SetBitmapScalingMode(image,BitmapScalingMode.HighQuality);return image;
+ }catch(Exception){ }
+ var fallback=Label("\uE8A5",25,green);fallback.FontFamily=new FontFamily("Segoe MDL2 Assets");return fallback;
+ }
+ void Launch(string path){
+ try{
+ if(!AppPath(path)||!File.Exists(path))throw new FileNotFoundException();
+ using(var process=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path){UseShellExecute=true,WorkingDirectory=Path.GetDirectoryName(path)})){}
+ }catch(Exception){MessageBox.Show("Não foi possível abrir "+AppName(path)+". Confira se o atalho ainda existe.","Meu Dia");}
+ }
+ void DockChanged(){
+ Save();RefreshDock();
+ }
+ void AddApp(){
+ if(busy)return;
+ busy=true;
+ try{
+ var picker=new Microsoft.Win32.OpenFileDialog{Title="Adicionar aplicativos ao dock",Filter="Programas e atalhos (*.exe;*.lnk)|*.exe;*.lnk",DereferenceLinks=false,Multiselect=true,CheckFileExists=true};
+ if(picker.ShowDialog()!=true)return;
+ bool added=false;
+ foreach(string path in picker.FileNames){
+ if(!AppPath(path)||Same(path,current)||d.dockApps.Exists(a=>Same(a,path)))continue;
+ if(d.dockApps.Count>=MaxApps){MessageBox.Show("O dock comporta até "+MaxApps+" atalhos.","Meu Dia");break;}
+ d.dockApps.Add(path);added=true;
+ }
+ if(added){d.dockEnabled=true;DockChanged();}
+ }catch(Exception ex){MessageBox.Show(ex.Message,"Meu Dia");}
+ finally{busy=false;}
+ }
+ void MoveApp(string path,int step){
+ int index=d.dockApps.IndexOf(path);
+ if(index<0||index+step<0||index+step>=d.dockApps.Count)return;
+ d.dockApps.RemoveAt(index);d.dockApps.Insert(index+step,path);DockChanged();
+ }
+ MenuItem Command(string name,Action action,bool enabled=true){
+ var entry=new MenuItem{Header=name,IsEnabled=enabled};
+ entry.Click+=delegate{action();};return entry;
+ }
+ void DockOptions(ItemsControl menu){
+ var toggle=Command("Mostrar dock",delegate{d.dockEnabled=!d.dockEnabled;DockChanged();});
+ toggle.IsChecked=d.dockEnabled;menu.Items.Add(toggle);
+ menu.Items.Add(Command("Adicionar aplicativos…",AddApp));
+ var displays=new MenuItem{Header="Monitor do dock"};
+ foreach(var screen in Screen.AllScreens){
+ var monitor=screen;
+ var option=Command("Monitor "+monitor.DeviceName.Replace(@"\\.\DISPLAY",""),delegate{d.dockScreen=monitor.DeviceName;DockChanged();});
+ option.IsChecked=Same(monitor.DeviceName,DockScreen().DeviceName);displays.Items.Add(option);
+ }
+ menu.Items.Add(displays);
+ }
+ void RegisterDock(ContextMenu menu){
+ DefaultApps();
+ var options=new MenuItem{Header="Dock"};
+ menu.Opened+=delegate{options.Items.Clear();DockOptions(options);};menu.Items.Insert(3,options);
+ }
+ Button DockButton(string name,FrameworkElement content,Action action){
+ var b=Btn("",action);
+ b.ToolTip=new ToolTip{Content=name,Placement=System.Windows.Controls.Primitives.PlacementMode.Top,VerticalOffset=-12,Background=Ink("#F21A1A21"),Foreground=green,BorderBrush=Ink("#36FFFFFF"),Padding=new Thickness(9,5,9,5)};
+ ToolTipService.SetInitialShowDelay(b,350);
+ System.Windows.Automation.AutomationProperties.SetName(b,name);
+ b.Width=Slot;b.Height=56;b.Margin=new Thickness(0);b.Padding=new Thickness(0);b.Background=Brushes.Transparent;
+ var item=new DockItem();launchers.Add(item);
+ var group=new TransformGroup();group.Children.Add(item.zoom);group.Children.Add(item.lift);
+ content.RenderTransformOrigin=new Point(.5,.5);content.RenderTransform=group;content.IsHitTestVisible=false;
+ b.Content=content;
+ return b;
+ }
+ Grid DockVisual(){
+ StopDockMotion();pointerX=double.NaN;launchers.Clear();
+ var box=new Grid();
+ var row=new StackPanel{Orientation=Orientation.Horizontal,Background=Brushes.Transparent};
+ foreach(string path in d.dockApps){
+ string app=path;int i=launchers.Count;
+ var button=DockButton(AppName(app),AppImage(app),delegate{Launch(app);});
+ var actions=AnimatedMenu();
+ button.ContextMenuOpening+=delegate{
+ actions.Items.Clear();
+ actions.Items.Add(Command("Abrir "+AppName(app),delegate{Launch(app);}));
+ actions.Items.Add(Command("Mover para a esquerda",delegate{MoveApp(app,-1);},i>0));
+ actions.Items.Add(Command("Mover para a direita",delegate{MoveApp(app,1);},i<d.dockApps.Count-1));
+ actions.Items.Add(Command("Remover do dock",delegate{d.dockApps.Remove(app);appImages.Remove(app);DockChanged();}));
+ };button.ContextMenu=actions;row.Children.Add(button);
+ }
+ var plus=Label("+",24,green);plus.HorizontalAlignment=HorizontalAlignment.Center;
+ var disk=Tile(plus,Spectrum(),18,0);disk.Width=disk.Height=36;
+ var addApp=DockButton("Adicionar aplicativos",disk,AddApp);
+ var choices=AnimatedMenu();DockOptions(choices);addApp.ContextMenu=choices;
+ row.Children.Add(addApp);
+ var plate=new Border{Child=row,VerticalAlignment=VerticalAlignment.Bottom,HorizontalAlignment=HorizontalAlignment.Center,CornerRadius=new CornerRadius(24),BorderBrush=Ink("#46FFFFFF"),BorderThickness=new Thickness(1),Padding=new Thickness(8,3,8,3),Background=new LinearGradientBrush(Color.FromArgb(244,36,36,44),Color.FromArgb(246,16,16,21),90)};
+ box.Children.Add(plate);
+ row.MouseMove+=(o,e)=>AimDock(e.GetPosition(row).X);
+ row.MouseLeave+=delegate{AimDock(-500);};
+ return box;
+ }
+ void RefreshDock(){
+ try{
+ StopDockMotion();
+ if(!d.dockEnabled){
+ if(launcher!=null){launcher.Dispose();launcher=null;}
+ launchers.Clear();appImages.Clear();return;
+ }
+ var area=DockScreen().WorkingArea;
+ double logicalWidth=Slot*(d.dockApps.Count+1)+22;
+ dockScale=Math.Min(dpi,(area.Width-20)/logicalWidth);
+ int w=(int)Math.Ceiling(logicalWidth*dockScale),h=(int)Math.Ceiling(92*dockScale);
+ var pt=new Pt{X=area.Left+(area.Width-w)/2,Y=area.Bottom-h-(int)Math.Round(10*dpi)};
+ if(!ScreenToClient(host,ref pt))return;
+ if(launcher==null){
+ var setup=new HwndSourceParameters("Meu Dia Dock",w,h){ParentWindow=host,WindowStyle=0x42000000,UsesPerPixelTransparency=true};
+ launcher=new HwndSource(setup);launcher.SizeToContent=SizeToContent.Manual;launcher.CompositionTarget.BackgroundColor=Colors.Transparent;
+ }
+ var rootDock=DockVisual();
+ rootDock.LayoutTransform=new ScaleTransform(dockScale/dpi,dockScale/dpi);
+ launcher.RootVisual=rootDock;
+ if(!SetWindowPos(launcher.Handle,IntPtr.Zero,pt.X,pt.Y,w,h,0x50))throw new IOException();
+ Log("Dock "+DockScreen().DeviceName+" "+w+"x"+h+" visivel="+IsWindowVisible(launcher.Handle));
+ }catch(Exception ex){Log("Dock: "+ex.Message);status.Text="Não foi possível exibir o dock.";}
+ }
  void Link(Environment.SpecialFolder folder,string name){
  string link=Path.Combine(Environment.GetFolderPath(folder),name+".lnk");
  dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
@@ -1142,7 +1308,7 @@ class Dia {
  InstallUpdate(code);
  }catch(Exception ex){Log(ex.ToString());MessageBox.Show(ex.Message,"Meu Dia");}
  }
- const int ReleaseNumber=26;
+ const int ReleaseNumber=27;
  DispatcherTimer updates=new DispatcherTimer();
  bool checking;
  static dynamic Github(string route){
@@ -1246,7 +1412,7 @@ class Dia {
  
  var card=new Border{VerticalAlignment=VerticalAlignment.Top,Child=new DockPanel(),CornerRadius=new CornerRadius(24),BorderThickness=new Thickness(1),BorderBrush=Ink("#33FFFFFF"),Background=PanelTint()};
  System.Windows.Documents.TextElement.SetFontSize(card,14);System.Windows.Documents.TextElement.SetFontFamily(card,new FontFamily("Segoe UI"));
- var title=new TextBlock{Text="Tarefas",FontSize=25,FontWeight=FontWeights.SemiBold,Foreground=green,Cursor=System.Windows.Input.Cursors.SizeAll};
+ var title=new TextBlock{Text="Meu Dia",FontSize=19,FontWeight=FontWeights.SemiBold,Foreground=green,Cursor=System.Windows.Input.Cursors.SizeAll};
  Pt start=new Pt();int ox=0,oy=0;
   Action drag=delegate{Pt pt;if(!GetCursorPos(out pt))return;int nx=ox+pt.X-start.X,ny=oy+pt.Y-start.Y;var r=System.Windows.Forms.SystemInformation.VirtualScreen;nx=Math.Max(r.Left,Math.Min(nx,r.Right-100));ny=Math.Max(r.Top,Math.Min(ny,r.Bottom-42));if(nx!=x||ny!=y)Move(nx,ny);};
  title.MouseMove+=delegate{if(title.IsMouseCaptured)drag();};
@@ -1260,35 +1426,35 @@ class Dia {
  var restart=new MenuItem{Header="Reabrir"};restart.Click+=delegate{RestartWith(current);};menu.Items.Add(restart);
  var auto=new MenuItem{Header="Iniciar com o Windows"};auto.Click+=delegate{Startup();};menu.Items.Add(auto);
  var quit=new MenuItem{Header="Fechar Meu Dia"};quit.Click+=delegate{Save();if(status.Text=="")Application.Current.Shutdown();};menu.Items.Add(quit);
- var more=Nav("\uE713","Opções",delegate{menu.IsOpen=true;});menu.PlacementTarget=more;more.Height=32;more.ToolTip="Opções";
- moreButton=more;more.Background=Brushes.Transparent;
+ var more=Icon("\uE713","Opções",delegate{menu.IsOpen=true;});menu.PlacementTarget=more;more.Height=32;more.ToolTip="Opções";
+ more.Background=Brushes.Transparent;
  add=Btn("＋ Nova tarefa",delegate{OpenEditor(null,null,false);},true);add.Background=purple;add.Padding=new Thickness(13,9,13,9);add.FontWeight=FontWeights.SemiBold;add.FontSize=13;
- var newGroup=new MenuItem{Header="Novo projeto"};newGroup.Click+=delegate{OpenEditor(null,null,true);};menu.Items.Insert(0,newGroup);CurrencyMenu(menu);BackgroundMenu(menu);
+ var newGroup=new MenuItem{Header="Novo projeto"};newGroup.Click+=delegate{OpenEditor(null,null,true);};menu.Items.Insert(0,newGroup);CurrencyMenu(menu);BackgroundMenu(menu);RegisterDock(menu);
  date.Foreground=muted;date.FontSize=12;date.Margin=new Thickness(1,1,0,0);
  var heading=new StackPanel();heading.Children.Add(title);heading.Children.Add(date);
   Orb(add);surface=card;card.LayoutTransform=zoomPanel;FitPanel();
- var split=(DockPanel)card.Child;split.Children.Add(side);
- var shell=new DockPanel{Margin=new Thickness(14,12,6,19)};split.Children.Add(shell);
- var top=Row(shell,heading,add);title.ToolTip="Arraste para mover o Meu Dia";top.Margin=new Thickness(2,1,8,5);DockPanel.SetDock(top,Dock.Top);
+ var split=(DockPanel)card.Child;DockPanel.SetDock(topbar,Dock.Top);split.Children.Add(topbar);
+ var shell=new DockPanel{Margin=new Thickness(14,5,6,19)};split.Children.Add(shell);
+ title.ToolTip="Arraste para mover o Meu Dia";
  SlimScroll(board);board.Content=root;root.Margin=new Thickness(0,0,4,0);shell.Children.Add(board);
  root.Children.Add(body);root.Children.Add(editor);root.Children.Add(status);
  status.FontSize=12;status.TextWrapping=TextWrapping.Wrap;
- var stats=new StackPanel();backdrop=Tile(stats,Brushes.Transparent,0,0);backdrop.Margin=new Thickness(2,3,2,9);body.Children.Add(backdrop);
+ var stats=new StackPanel();backdrop=Tile(stats,Brushes.Transparent,0,0);backdrop.Margin=new Thickness(2,1,2,4);body.Children.Add(backdrop);
  percent.Foreground=purple;percent.FontSize=23;percent.Foreground=green;percent.FontWeight=FontWeights.Medium;percent.Margin=new Thickness(0,0,9,0);
  summary.TextTrimming=TextTrimming.CharacterEllipsis;summary.Foreground=muted;summary.FontSize=12;summary.VerticalAlignment=VerticalAlignment.Center;
  money.MaxWidth=122;money.TextTrimming=TextTrimming.CharacterEllipsis;money.Foreground=purple;money.FontWeight=FontWeights.SemiBold;money.VerticalAlignment=VerticalAlignment.Center;money.FontSize=12;
  var info=new DockPanel();DockPanel.SetDock(money,Dock.Right);info.Children.Add(money);info.Children.Add(percent);info.Children.Add(summary);stats.Children.Add(info);
- progress.Margin=new Thickness(0,8,0,0);stats.Children.Add(progress);daily.Foreground=green;
+ progress.Margin=new Thickness(0,4,0,0);stats.Children.Add(progress);daily.Foreground=green;
  foreach(var t in new[]{name,price,notes,categoryName,search}){t.Padding=new Thickness(6);t.BorderThickness=new Thickness(0);t.Background=Brushes.Transparent;t.Foreground=green;t.CaretBrush=purple;t.FontSize=14;}
  name.MaxLength=180;categoryName.MaxLength=60;price.MaxLength=12;
  search.TextChanged+=delegate{Render();board.ScrollToTop();};
- var find=Nav("\uE721","Buscar",delegate{
+ var find=Icon("\uE721","Buscar",delegate{
  ToggleSearch(!searchOpen);
  });
  var findPanel=new DockPanel();var clear=Icon("\uE711","Fechar busca",delegate{ToggleSearch(false);});DockPanel.SetDock(clear,Dock.Right);findPanel.Children.Add(clear);findPanel.Children.Add(Label("  Buscar ",12,muted));findPanel.Children.Add(search);
  searchBox=Tile(findPanel,Ink("#24252A"),9,3);searchBox.Visibility=Visibility.Collapsed;searchBox.Margin=new Thickness(0,8,0,0);
- filters=Nav("\uE710","Novo projeto",delegate{OpenEditor(null,null,true);});
- BuildSide(find,more);
+ filters=Btn("＋ Projeto",delegate{OpenEditor(null,null,true);});
+ BuildTop(heading,find,more);
  tools.Children.Add(categoryBar);body.Children.Add(tools);body.Children.Add(searchBox);
  list.Margin=new Thickness(0,9,0,0);body.Children.Add(list);
  foreach(var t in new[]{name,price,categoryName})t.KeyDown+=(o,e)=>{if(e.Key==System.Windows.Input.Key.Enter){e.Handled=true;Commit(o==categoryName);}else if(e.Key==System.Windows.Input.Key.Escape)CloseEditor();};
@@ -1310,9 +1476,10 @@ class Dia {
  source.CompositionTarget.BackgroundColor=Colors.Transparent;glass=new Border{Child=Frame(card),CornerRadius=new CornerRadius(24),VerticalAlignment=VerticalAlignment.Top};source.SizeToContent=SizeToContent.Manual;source.RootVisual=glass;
  source.Disposed+=delegate{Application.Current.Shutdown();};
  Application.Current.SessionEnding+=delegate{Save();};
- Locate(true);
+ Locate(true);RefreshDock();
+ Application.Current.Exit+=delegate{StopDockMotion();if(launcher!=null&&!launcher.IsDisposed)launcher.Dispose();};
  var checkLayer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};
- checkLayer.Tick+=delegate{KeepClickable();};checkLayer.Start();
+ checkLayer.Tick+=delegate{KeepClickable(source);KeepClickable(launcher);};checkLayer.Start();
  Application.Current.Exit+=delegate{checkLayer.Stop();};
  // Wait for Windows to finish a wallpaper or display change before refreshing the cached image.
  var refresh=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(250)};
@@ -1325,7 +1492,7 @@ class Dia {
  if(e.Category==Microsoft.Win32.UserPreferenceCategory.Desktop||e.Category==Microsoft.Win32.UserPreferenceCategory.General)
  glass.Dispatcher.BeginInvoke(queueRefresh);
  };
- EventHandler display=(o,e)=>glass.Dispatcher.BeginInvoke(queueRefresh);
+ EventHandler display=(o,e)=>glass.Dispatcher.BeginInvoke(new Action(delegate{queueRefresh();RefreshDock();}));
  Microsoft.Win32.SystemEvents.UserPreferenceChanged+=preference;
  Microsoft.Win32.SystemEvents.DisplaySettingsChanged+=display;
  Application.Current.Exit+=delegate{
@@ -1333,7 +1500,7 @@ class Dia {
  Microsoft.Win32.SystemEvents.UserPreferenceChanged-=preference;
  Microsoft.Win32.SystemEvents.DisplaySettingsChanged-=display;
  };
- tray=new System.Windows.Forms.NotifyIcon{Icon=System.Drawing.SystemIcons.Application,Text="Meu Dia 26",Visible=true};
+ tray=new System.Windows.Forms.NotifyIcon{Icon=System.Drawing.SystemIcons.Application,Text="Meu Dia 27",Visible=true};
  var options=new System.Windows.Forms.ContextMenu();
  updates.Interval=TimeSpan.FromMinutes(5);
  updates.Tick+=delegate{CheckUpdates(false);};
@@ -1370,8 +1537,8 @@ class Dia {
  if(!first){MessageBox.Show("Já existe uma versão aberta. Feche MeuDia.exe no Gerenciador de Tarefas e tente novamente.");return;}
  try{
  var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
- app.DispatcherUnhandledException+=(o,e)=>{Log(e.Exception.ToString());MessageBox.Show(e.Exception.Message,"Meu Dia 26");e.Handled=true;app.Shutdown();};instance=new Dia();app.Run();
+ app.DispatcherUnhandledException+=(o,e)=>{Log(e.Exception.ToString());MessageBox.Show(e.Exception.Message,"Meu Dia 27");e.Handled=true;app.Shutdown();};instance=new Dia();app.Run();
  }catch(Exception e){Log(e.ToString());MessageBox.Show(e.Message,"Meu Dia");}
  }}
 }
-// MeuDia-Signature: Ejs3fDzgxLDAlaRgCEFj4CLePVswXragx5dl+smPAHmrhZWN1WIfjNcxpvt6gnlIPuDrjcSdGwM1WdhpNagtXEZY0h2RMOr0KTaxbzGI5A8te2Eisdjw1wsw2pR9jarKvfkP55wETM5YooLi8+vEN2dOyXlpNcAYZ2stLM/EdJuSyvrimPe2/CCDHLtiU8ZBnRxCeLtkAHjgpSFMSUhz0ONWYRPLfdSYcTHQ0P7PLdGPPcA24e/+ZGqi1N9UggV5DgCsolLdM++vowGvcHPhS+kQXSPpc1FQvZlvb05mgT0AYz82FBzOPfcSIzzsefDaOiAMjIqsiVSApC6rV4OwL3CP6dqZp41vl1zMgjseG+tsJ2l53+MLUTBK0XsTMIrjrxi8fueuKBzvECYAxYgv/dTm6NiJTawfT6FJhA+pJAfk9yMDeoNuzLEeGZrrbEkqRYWCmT9T5d5lFXvR48VKzf532kVPJW9Gs22yhhsoKAxcC+ifUDflk1ABPnC00Th3
+// MeuDia-Signature: diKr4qRzuwYUpkDrELbcwwdpHUsTLKV8JNYp3UeZO+6TcS2xIQdqoy0HVAi0NuBsYUjHYk/S4lC1f9hhqZEweZeL4SkRUDtORTPyJXA82nb/vNzyjs4n9LmG6kUJc0RggOGiFHovnVMAKjF7FcOT6SAMaDiqv/bpBOIbK4stULFiESAIlIa3I4MkkRHffJghc38gIs3dDTBWaei9L7j8nQSV0kFoRxbQLE309SPHKsyWcs0jWWYi9ajIXMLjMtkmHgBPmPXQae1+DlnUCBIbQ9U2Q2usNdSc/rQ1J0x9mNRxEVhouOGvhQ/7snRhOXDm0x8tKSmOdt0DDv11s8+ZQeUD4AHwlk7pPdcBAzDHSbsyUxilNrGe2YhXby4mx4CFxzuG3oUcE4lLB0vT4YMVwmZ1y0H4HmJZkQowM0fNZG3i/lXl3NlQSJ6K9uEmHWIqbGHrm7Z57YCN8vFUzXuvQn7V44xr70r82XG63kJU7q8hzjgnZ3IPdC3MEPPSVIm3
