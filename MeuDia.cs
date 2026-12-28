@@ -940,7 +940,7 @@ class Dia {
 
  [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr w,ref Pt p);
  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
- static void Log(string msg){try{File.AppendAllText(Path.Combine(Path.GetTempPath(),"MeuDia28.log"),msg+Environment.NewLine);}catch{}}
+ static void Log(string msg){try{File.AppendAllText(Path.Combine(Path.GetTempPath(),"MeuDia29.log"),msg+Environment.NewLine);}catch{}}
  static Screen Target(){
  Screen other=null;
  foreach(var m in Screen.AllScreens){
@@ -973,7 +973,7 @@ class Dia {
  void BindGlass(DrawingGroup scene){
  scene.Freeze();
  Rect bounds=scene.Bounds;backdropBrush=new DrawingBrush(scene){Stretch=Stretch.Fill,ViewboxUnits=BrushMappingMode.Absolute,Viewbox=bounds,ViewportUnits=BrushMappingMode.Absolute,Viewport=new Rect(bounds.Left/dpi,bounds.Top/dpi,bounds.Width/dpi,bounds.Height/dpi),Transform=offset};
- cropX=int.MinValue;Crop();glass.Background=backdropBrush;
+ cropX=int.MinValue;Crop();if(UsesWallpaper())glass.Background=backdropBrush;TintDock();
  }
  BitmapSource BlurScreen(BitmapSource wall,System.Drawing.Rectangle screen,int mode,uint bg,System.Drawing.Rectangle bounds){
  double w=wall.PixelWidth,h=wall.PixelHeight;
@@ -995,7 +995,7 @@ class Dia {
  var result=new RenderTargetBitmap(small.PixelWidth,small.PixelHeight,96,96,PixelFormats.Pbgra32);result.Render(layer);result.Freeze();return result;
  }
  void Frost(){
- if(!UsesWallpaper())return;
+ if(!UsesWallpaper()&&!d.dockEnabled)return;
  try{
  var scene=new DrawingGroup();var next=new Dictionary<string,Pane>();var images=new Dictionary<string,BitmapImage>();
  bool changed=false;
@@ -1026,7 +1026,7 @@ class Dia {
  finally{Marshal.ReleaseComObject(api);}
  if(next.Count==0)throw new IOException("Nenhum monitor disponível");
  if(changed||next.Count!=frostCache.Count||backdropBrush==null){BindGlass(scene);frostCache=next;}else Crop();
- }catch(Exception ex){if(backdropBrush==null)glass.Background=Ink("#C61C1F29");Log("Fundo translúcido: "+ex.GetType().Name);}
+ }catch(Exception ex){if(backdropBrush==null&&UsesWallpaper())glass.Background=Ink("#C61C1F29");Log("Fundo translúcido: "+ex.GetType().Name);}
  }
  void Locate(bool restore){
  var m=Target();if(restore)foreach(var mon in Screen.AllScreens)if(mon.DeviceName==d.screen)m=mon;var r=m.WorkingArea;
@@ -1066,7 +1066,7 @@ class Dia {
  readonly List<DockItem> launchers=new List<DockItem>();
  class DockItem{
  public ScaleTransform zoom=new ScaleTransform();
- public TranslateTransform lift=new TranslateTransform();
+ public TranslateTransform lift=new TranslateTransform(),shift=new TranslateTransform();
  public Border marker=new Border{Width=14,Height=3,CornerRadius=new CornerRadius(1.5),Background=Ink("#9782FA"),Opacity=0,VerticalAlignment=VerticalAlignment.Bottom,Margin=new Thickness(0,0,0,2)};
  public double target,current;
  }
@@ -1078,6 +1078,7 @@ class Dia {
  animatingDock=false;lastFrame=0;
  }
  void AimDock(double pointer){
+ if(dragIndex>=0)return;
  if(Math.Abs(pointer-pointerX)<.4)return;
  pointerX=pointer;
  for(int i=0;i<launchers.Count;i++){
@@ -1185,6 +1186,131 @@ class Dia {
  using(var process=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path){UseShellExecute=true,WorkingDirectory=Path.GetDirectoryName(path)})){}
  }catch(Exception){MessageBox.Show("Não foi possível abrir "+AppName(path)+". Confira se o atalho ainda existe.","Meu Dia");}
  }
+ // The dock uses the same frozen wallpaper drawing as the task panel, cropped to its own monitor.
+ Border dockGlass,insertGuide;
+ Rect dockCrop;
+ void TintDock(){
+ if(dockGlass==null)return;
+ if(backdropBrush==null||dockCrop.IsEmpty||dockCrop.Width<=0){dockGlass.Background=Ink("#272638");return;}
+ dockGlass.Background=new DrawingBrush(backdropBrush.Drawing){ViewboxUnits=BrushMappingMode.Absolute,Viewbox=dockCrop,Stretch=Stretch.Fill};
+ }
+ bool Reorder(string path,int target){
+ int old=d.dockApps.IndexOf(path);
+ if(old<0||target<0||target>=d.dockApps.Count||target==old)return false;
+ d.dockApps.RemoveAt(old);d.dockApps.Insert(target,path);return true;
+ }
+ int AddPaths(IEnumerable<string> files,int index){
+ int added=0;
+ foreach(string path in files){
+ if(d.dockApps.Count>=MaxApps)break;
+ if(!AppPath(path)||Same(path,current)||d.dockApps.Exists(a=>Same(a,path))||!File.Exists(path))continue;
+ d.dockApps.Insert(Math.Min(index+added,d.dockApps.Count),path);added++;
+ }
+ return added;
+ }
+ static int Insertion(double x,int count){
+ return Math.Max(0,Math.Min(count,(int)Math.Floor(x/Slot+.5)));
+ }
+ int dragIndex=-1,dragDestination=-1;
+ void ShiftNeighbors(int from,int to){
+ for(int n=0;n<d.dockApps.Count;n++){
+ if(n==from)continue;
+ double x=n>from&&n<=to?-Slot:n<from&&n>=to?Slot:0;
+ launchers[n].shift.BeginAnimation(TranslateTransform.XProperty,Ease(x,145));
+ }
+ }
+ void WireReorder(Button button,StackPanel row,string app,int index){
+ Point start=new Point();
+ var icon=launchers[index];
+ button.PreviewMouseLeftButtonDown+=(o,e)=>{start=e.GetPosition(row);};
+ button.PreviewMouseMove+=(o,e)=>{
+ if(!button.IsMouseCaptured||e.LeftButton!=System.Windows.Input.MouseButtonState.Pressed)return;
+ Point pt=e.GetPosition(row);
+ if(dragIndex<0){
+ if(Math.Abs(pt.X-start.X)<SystemParameters.MinimumHorizontalDragDistance&&Math.Abs(pt.Y-start.Y)<SystemParameters.MinimumVerticalDragDistance)return;
+ dragIndex=index;dragDestination=index;StopDockMotion();pointerX=double.NaN;
+ for(int i=0;i<launchers.Count;i++){
+ var slot=launchers[i];slot.target=slot.current=0;
+ slot.zoom.ScaleX=slot.zoom.ScaleY=i==index?1.18:1;
+ slot.lift.Y=i==index?-10:0;slot.marker.Opacity=0;
+ }
+ Panel.SetZIndex(button,5);button.Cursor=System.Windows.Input.Cursors.SizeWE;
+ ToolTipService.SetIsEnabled(button,false);
+ icon.shift.BeginAnimation(TranslateTransform.XProperty,null);
+ }
+ if(dragIndex!=index)return;
+ double dx=Math.Max(-index*Slot,Math.Min((d.dockApps.Count-1-index)*Slot,pt.X-start.X));
+ icon.shift.X=dx;
+ int target=(int)Math.Round(index+dx/Slot);
+ if(target!=dragDestination){dragDestination=target;ShiftNeighbors(index,target);}
+ e.Handled=true;
+ };
+ Action reset=delegate{
+ dragIndex=dragDestination=-1;
+ Panel.SetZIndex(button,0);button.Cursor=System.Windows.Input.Cursors.Hand;
+ ToolTipService.SetIsEnabled(button,true);
+ icon.zoom.ScaleX=icon.zoom.ScaleY=1;icon.lift.Y=0;
+ var home=Ease(0,150);home.From=icon.shift.X;home.FillBehavior=FillBehavior.Stop;
+ icon.shift.X=0;icon.shift.BeginAnimation(TranslateTransform.XProperty,home);
+ ShiftNeighbors(index,index);
+ };
+ button.PreviewMouseLeftButtonUp+=(o,e)=>{
+ if(dragIndex!=index)return;
+ e.Handled=true;
+ Point pt=e.GetPosition(row);
+ int target=dragDestination;
+ reset();button.ReleaseMouseCapture();
+ if(pt.Y>=-28&&pt.Y<=row.ActualHeight+6&&pt.X>=0&&pt.X<=row.ActualWidth&&Reorder(app,target))DockChanged();
+ };
+ button.LostMouseCapture+=delegate{if(dragIndex==index)reset();};
+ }
+ // Accept only Explorer's file list. Pin a reference, never move or launch the source.
+ string[] DropPaths(IDataObject data){
+ if(data==null||d.dockApps.Count>=MaxApps)return null;
+ try{
+ if(!data.GetDataPresent(DataFormats.FileDrop,false))return null;
+ var files=data.GetData(DataFormats.FileDrop,false) as string[];
+ if(files==null||files.Length>512)return null;
+ foreach(string fileName in files){
+ if(AppPath(fileName)&&!Same(fileName,current)&&!d.dockApps.Exists(p=>Same(p,fileName)))return files;
+ }
+ }catch(Exception ex){Log("Arraste: "+ex.GetType().Name);}
+ return null;
+ }
+ static DragDropEffects AllowedEffect(DragDropEffects allowed){
+ if((allowed&DragDropEffects.Link)!=0)return DragDropEffects.Link;
+ return allowed&DragDropEffects.Copy;
+ }
+ void InsertCue(int index){
+ insertGuide.Visibility=index<0?Visibility.Collapsed:Visibility.Visible;
+ if(index>=0)insertGuide.Margin=new Thickness(10+index*Slot,0,0,16);
+ }
+ void WireDrop(Grid box,StackPanel row){
+ box.AllowDrop=row.AllowDrop=true;
+ string[] pending=null;
+ DragEventHandler preview=(o,e)=>{
+ e.Handled=true;
+ if(e.RoutedEvent==DragDrop.PreviewDragEnterEvent||pending==null)pending=DropPaths(e.Data);
+ e.Effects=pending==null?DragDropEffects.None:AllowedEffect(e.AllowedEffects);
+ InsertCue(e.Effects==DragDropEffects.None?-1:Insertion(e.GetPosition(row).X,d.dockApps.Count));
+ };
+ box.PreviewDragEnter+=preview;box.PreviewDragOver+=preview;
+ box.PreviewDragLeave+=(o,e)=>{pending=null;InsertCue(-1);};
+ box.PreviewDrop+=(o,e)=>{
+ e.Handled=true;pending=null;InsertCue(-1);
+ var paths=DropPaths(e.Data);
+ e.Effects=paths==null?DragDropEffects.None:AllowedEffect(e.AllowedEffects);
+ if(e.Effects==DragDropEffects.None)return;
+ int index=Insertion(e.GetPosition(row).X,d.dockApps.Count);
+ if(AddPaths(paths,index)==0){e.Effects=DragDropEffects.None;return;}
+ Save();box.Dispatcher.BeginInvoke(new Action(RefreshDock));
+ };
+ }
+ void DisposeDock(){
+ StopDockMotion();
+ if(launcher!=null&&!launcher.IsDisposed)launcher.Dispose();
+ launcher=null;dockGlass=insertGuide=null;
+ }
  void DockChanged(){
  Save();RefreshDock();
  }
@@ -1194,20 +1320,14 @@ class Dia {
  try{
  var picker=new Microsoft.Win32.OpenFileDialog{Title="Adicionar aplicativos ao dock",Filter="Programas e atalhos (*.exe;*.lnk)|*.exe;*.lnk",DereferenceLinks=false,Multiselect=true,CheckFileExists=true};
  if(picker.ShowDialog()!=true)return;
- bool added=false;
- foreach(string path in picker.FileNames){
- if(!AppPath(path)||Same(path,current)||d.dockApps.Exists(a=>Same(a,path)))continue;
- if(d.dockApps.Count>=MaxApps){MessageBox.Show("O dock comporta até "+MaxApps+" atalhos.","Meu Dia");break;}
- d.dockApps.Add(path);added=true;
- }
- if(added){d.dockEnabled=true;DockChanged();}
+ if(AddPaths(picker.FileNames,d.dockApps.Count)>0){d.dockEnabled=true;DockChanged();}
+ else MessageBox.Show("Escolha um programa ou atalho local que ainda não esteja no dock. Limite de "+MaxApps+" ícones.","Meu Dia");
  }catch(Exception ex){MessageBox.Show(ex.Message,"Meu Dia");}
  finally{busy=false;}
  }
  void MoveApp(string path,int step){
  int index=d.dockApps.IndexOf(path);
- if(index<0||index+step<0||index+step>=d.dockApps.Count)return;
- d.dockApps.RemoveAt(index);d.dockApps.Insert(index+step,path);DockChanged();
+ if(Reorder(path,index+step))DockChanged();
  }
  MenuItem Command(string name,Action action,bool enabled=true){
  var entry=new MenuItem{Header=name,IsEnabled=enabled};
@@ -1233,9 +1353,9 @@ class Dia {
  // Fixed hit targets and a separate template: no glossy overlay or hover scaling on the button itself.
  static readonly ControlTemplate dockShape=(ControlTemplate)System.Windows.Markup.XamlReader.Parse(@"
  <ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='Button'>
- <Border Background='Transparent'><ContentPresenter/></Border></ControlTemplate>");
+ <Border Background='Transparent' AllowDrop='True'><ContentPresenter/></Border></ControlTemplate>");
  Button DockButton(string name,FrameworkElement content,Action action){
- var b=new AnimatedButton{Template=dockShape,Width=Slot,Height=56,Cursor=System.Windows.Input.Cursors.Hand};
+ var b=new AnimatedButton{AllowDrop=true,Template=dockShape,Width=Slot,Height=56,Cursor=System.Windows.Input.Cursors.Hand};
  b.Click+=delegate{action();};
  b.ToolTip=new ToolTip{Content=name,Placement=System.Windows.Controls.Primitives.PlacementMode.Top,VerticalOffset=-12,Background=Ink("#201F28"),Foreground=Ink("#D1CDE0"),BorderThickness=new Thickness(0),Padding=new Thickness(9,5,9,5)};
  ToolTipService.SetInitialShowDelay(b,350);
@@ -1247,38 +1367,74 @@ class Dia {
  press.BeginAnimation(ScaleTransform.ScaleXProperty,ease);
  press.BeginAnimation(ScaleTransform.ScaleYProperty,ease);
  };
- var group=new TransformGroup();group.Children.Add(press);group.Children.Add(item.zoom);group.Children.Add(item.lift);
+ var group=new TransformGroup();group.Children.Add(press);group.Children.Add(item.zoom);group.Children.Add(item.lift);group.Children.Add(item.shift);
  content.RenderTransformOrigin=new Point(.5,.5);content.RenderTransform=group;
  var face=new Grid{IsHitTestVisible=false};
  face.Children.Add(item.marker);face.Children.Add(content);b.Content=face;
  return b;
  }
+ static readonly ControlTemplate dockMenuShape=(ControlTemplate)System.Windows.Markup.XamlReader.Parse(@"
+ <ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='ContextMenu'>
+ <Border Background='#FA191920' BorderBrush='#373547' BorderThickness='1' CornerRadius='13' Padding='5'><ItemsPresenter/></Border>
+ </ControlTemplate>");
+ static readonly ControlTemplate dockOptionShape=(ControlTemplate)System.Windows.Markup.XamlReader.Parse(@"
+ <ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='MenuItem'>
+ <Border x:Name='option' Padding='10,7' Background='Transparent' CornerRadius='8'>
+ <DockPanel><ContentPresenter ContentSource='Icon' Width='24'/><ContentPresenter ContentSource='Header' VerticalAlignment='Center'/></DockPanel>
+ </Border>
+ <ControlTemplate.Triggers>
+ <Trigger Property='IsHighlighted' Value='True'><Setter TargetName='option' Property='Background' Value='#36314E'/></Trigger>
+ <Trigger Property='IsEnabled' Value='False'><Setter TargetName='option' Property='Opacity' Value='.42'/></Trigger>
+ </ControlTemplate.Triggers></ControlTemplate>");
+ void DockMenuStyle(ContextMenu actions){
+ actions.Template=dockMenuShape;actions.HasDropShadow=false;
+ string[] icons={"\uE8A7","\uE72B","\uE72A","\uE738","\uE710"};
+ for(int i=0;i<actions.Items.Count;i++){
+ var item=(MenuItem)actions.Items[i];
+ item.Template=dockOptionShape;item.FontSize=13;item.Foreground=i==3?Ink("#FF9AA6"):Ink("#E5E3F1");
+ var glyph=Label(icons[i],13,item.Foreground);glyph.FontFamily=new FontFamily("Segoe MDL2 Assets");
+ item.Icon=glyph;
+ if(i==0){var caption=Label((string)item.Header,13,item.Foreground,true);caption.MaxWidth=230;item.Header=caption;}
+ }
+ }
+ static void AttachMenu(Button button,ContextMenu actions){
+ button.ContextMenu=actions;
+ actions.PlacementTarget=button;
+ actions.Placement=System.Windows.Controls.Primitives.PlacementMode.Top;
+ button.PreviewMouseRightButtonDown+=(o,e)=>{e.Handled=true;};
+ button.PreviewMouseRightButtonUp+=(o,e)=>{e.Handled=true;actions.IsOpen=true;};
+ }
  Grid DockVisual(){
- StopDockMotion();pointerX=double.NaN;launchers.Clear();
+ StopDockMotion();dragIndex=dragDestination=-1;pointerX=double.NaN;launchers.Clear();
  var box=new Grid{UseLayoutRounding=true,SnapsToDevicePixels=true};
  var row=new StackPanel{Orientation=Orientation.Horizontal,Background=Brushes.Transparent};
  foreach(string path in d.dockApps){
  string app=path;int i=launchers.Count;
  var button=DockButton(AppName(app),AppImage(app),delegate{Launch(app);});
+ WireReorder(button,row,app,i);
  var actions=AnimatedMenu();
- button.ContextMenuOpening+=delegate{
- actions.Items.Clear();
+
  actions.Items.Add(Command("Abrir "+AppName(app),delegate{Launch(app);}));
  actions.Items.Add(Command("Mover para a esquerda",delegate{MoveApp(app,-1);},i>0));
  actions.Items.Add(Command("Mover para a direita",delegate{MoveApp(app,1);},i<d.dockApps.Count-1));
  actions.Items.Add(Command("Remover do dock",delegate{d.dockApps.Remove(app);appImages.Remove(app);DockChanged();}));
- };button.ContextMenu=actions;row.Children.Add(button);
+ actions.Items.Add(Command("Adicionar aplicativos…",AddApp));
+ DockMenuStyle(actions);AttachMenu(button,actions);row.Children.Add(button);
  }
  var plus=new Grid();
  plus.Children.Add(new Border{Width=14,Height=2,CornerRadius=new CornerRadius(1),Background=Ink("#B2A4FF")});
  plus.Children.Add(new Border{Width=2,Height=14,CornerRadius=new CornerRadius(1),Background=Ink("#B2A4FF")});
  var disk=Tile(plus,Ink("#302C47"),11,0);disk.Width=disk.Height=32;
  var addApp=DockButton("Adicionar aplicativos",disk,AddApp);
- var choices=AnimatedMenu();DockOptions(choices);addApp.ContextMenu=choices;
+ var choices=AnimatedMenu();DockOptions(choices);AttachMenu(addApp,choices);
  if(d.dockApps.Count>0)((Grid)addApp.Content).Children.Add(new Border{HorizontalAlignment=HorizontalAlignment.Left,Height=24,Width=1,Background=Ink("#393743")});
  row.Children.Add(addApp);
- var plate=new Border{Child=row,VerticalAlignment=VerticalAlignment.Bottom,HorizontalAlignment=HorizontalAlignment.Center,CornerRadius=new CornerRadius(21),Padding=new Thickness(10,4,10,4),Background=Ink("#17171E")};
- box.Children.Add(plate);
+ var plate=new Border{Child=row,VerticalAlignment=VerticalAlignment.Bottom,HorizontalAlignment=HorizontalAlignment.Center,CornerRadius=new CornerRadius(21),Padding=new Thickness(10,4,10,4),Background=new LinearGradientBrush(Color.FromArgb(143,18,18,29),Color.FromArgb(188,12,12,21),90)};
+ dockGlass=new Border{Width=row.Children.Count*Slot+20,Height=64,VerticalAlignment=VerticalAlignment.Bottom,HorizontalAlignment=HorizontalAlignment.Center,CornerRadius=plate.CornerRadius,IsHitTestVisible=false};
+ TintDock();
+ box.Children.Add(dockGlass);box.Children.Add(plate);
+ insertGuide=new Border{Width=3,Height=32,Background=Ink("#AA96FF"),CornerRadius=new CornerRadius(2),HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Bottom,Visibility=Visibility.Collapsed,IsHitTestVisible=false};
+ box.Children.Add(insertGuide);plate.AllowDrop=true;WireDrop(box,row);
  row.MouseMove+=(o,e)=>AimDock(e.GetPosition(row).X);
  row.MouseLeave+=delegate{AimDock(-500);};
  return box;
@@ -1287,7 +1443,7 @@ class Dia {
  try{
  StopDockMotion();
  if(!d.dockEnabled){
- if(launcher!=null){launcher.Dispose();launcher=null;}
+ DisposeDock();
  launchers.Clear();appImages.Clear();return;
  }
  var area=DockScreen().WorkingArea;
@@ -1295,11 +1451,13 @@ class Dia {
  dockScale=Math.Min(dpi,(area.Width-20)/logicalWidth);
  int w=(int)Math.Ceiling(logicalWidth*dockScale),h=(int)Math.Ceiling(92*dockScale);
  var pt=new Pt{X=area.Left+(area.Width-w)/2,Y=area.Bottom-h-(int)Math.Round(10*dpi)};
+ dockCrop=new Rect(pt.X+(w-(logicalWidth-4)*dockScale)/2,pt.Y+h-64*dockScale,(logicalWidth-4)*dockScale,64*dockScale);
  if(!ScreenToClient(host,ref pt))return;
  if(launcher==null){
  var setup=new HwndSourceParameters("Meu Dia Dock",w,h){ParentWindow=host,WindowStyle=0x42000000,UsesPerPixelTransparency=true};
  launcher=new HwndSource(setup);launcher.SizeToContent=SizeToContent.Manual;launcher.CompositionTarget.BackgroundColor=Colors.Transparent;
  }
+ if(backdropBrush==null&&glass!=null)Frost();
  var rootDock=DockVisual();
  rootDock.LayoutTransform=new ScaleTransform(dockScale/dpi,dockScale/dpi);
  launcher.RootVisual=rootDock;
@@ -1330,7 +1488,7 @@ class Dia {
  Log("Backup verificado: "+reason);
  }
  void RestartWith(string exe){
- if(resizing||System.Windows.Input.Mouse.Captured!=null||busy||editor.Visibility==Visibility.Visible||name.Text.Length>0||price.Text.Length>0){MessageBox.Show("Termine ou limpe a nova tarefa antes de reiniciar.");return;}
+ if(resizing||dragIndex>=0||(insertGuide!=null&&insertGuide.IsVisible)||System.Windows.Input.Mouse.Captured!=null||busy||editor.Visibility==Visibility.Visible||name.Text.Length>0||price.Text.Length>0){MessageBox.Show("Termine ou limpe a nova tarefa antes de reiniciar.");return;}
  Save();if(status.Text!="")return;
  if(exe!=current){
  Snapshot(file,"antes-v"+ReleaseNumber);
@@ -1350,7 +1508,7 @@ class Dia {
  InstallUpdate(code);
  }catch(Exception ex){Log(ex.ToString());MessageBox.Show(ex.Message,"Meu Dia");}
  }
- const int ReleaseNumber=28;
+ const int ReleaseNumber=29;
  DispatcherTimer updates=new DispatcherTimer();
  bool checking;
  static dynamic Github(string route){
@@ -1406,7 +1564,7 @@ class Dia {
  try{
  if(!manual&&!updates.IsEnabled)return;
  if(error!=null||payload==null){if(manual)MessageBox.Show(error??"Você está na versão mais recente.","Meu Dia");return;}
- if(resizing||System.Windows.Input.Mouse.Captured!=null||busy||editor.Visibility==Visibility.Visible||name.Text.Length>0||price.Text.Length>0||saveTimer.IsEnabled||notes.IsKeyboardFocusWithin||search.IsKeyboardFocusWithin){
+ if(resizing||dragIndex>=0||(insertGuide!=null&&insertGuide.IsVisible)||System.Windows.Input.Mouse.Captured!=null||busy||editor.Visibility==Visibility.Visible||name.Text.Length>0||price.Text.Length>0||saveTimer.IsEnabled||notes.IsKeyboardFocusWithin||search.IsKeyboardFocusWithin){
  if(manual)MessageBox.Show("Conclua a edição e clique fora das notas para atualizar.");return;}
  InstallUpdate(payload);
  }catch(Exception ex){Log(ex.ToString());if(manual)MessageBox.Show(ex.Message);}
@@ -1519,7 +1677,7 @@ class Dia {
  source.Disposed+=delegate{Application.Current.Shutdown();};
  Application.Current.SessionEnding+=delegate{Save();};
  Locate(true);RefreshDock();
- Application.Current.Exit+=delegate{StopDockMotion();if(launcher!=null&&!launcher.IsDisposed)launcher.Dispose();};
+ Application.Current.Exit+=delegate{DisposeDock();};
  var checkLayer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};
  checkLayer.Tick+=delegate{KeepClickable(source);KeepClickable(launcher);};checkLayer.Start();
  Application.Current.Exit+=delegate{checkLayer.Stop();};
@@ -1542,7 +1700,7 @@ class Dia {
  Microsoft.Win32.SystemEvents.UserPreferenceChanged-=preference;
  Microsoft.Win32.SystemEvents.DisplaySettingsChanged-=display;
  };
- tray=new System.Windows.Forms.NotifyIcon{Icon=System.Drawing.SystemIcons.Application,Text="Meu Dia 28",Visible=true};
+ tray=new System.Windows.Forms.NotifyIcon{Icon=System.Drawing.SystemIcons.Application,Text="Meu Dia 29",Visible=true};
  var options=new System.Windows.Forms.ContextMenu();
  updates.Interval=TimeSpan.FromMinutes(5);
  updates.Tick+=delegate{CheckUpdates(false);};
@@ -1579,8 +1737,8 @@ class Dia {
  if(!first){MessageBox.Show("Já existe uma versão aberta. Feche MeuDia.exe no Gerenciador de Tarefas e tente novamente.");return;}
  try{
  var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
- app.DispatcherUnhandledException+=(o,e)=>{Log(e.Exception.ToString());MessageBox.Show(e.Exception.Message,"Meu Dia 28");e.Handled=true;app.Shutdown();};instance=new Dia();app.Run();
+ app.DispatcherUnhandledException+=(o,e)=>{Log(e.Exception.ToString());MessageBox.Show(e.Exception.Message,"Meu Dia 29");e.Handled=true;app.Shutdown();};instance=new Dia();app.Run();
  }catch(Exception e){Log(e.ToString());MessageBox.Show(e.Message,"Meu Dia");}
  }}
 }
-// MeuDia-Signature: qgT/wk/Xf8+MWxq4G2RfTdKXzMWfLHmxEHTdZ7oFCC223dKJKE7eHxk+tR42cy9V83UUtBdext/rVcyzNuV5oKeEEADc6ukwLOy2qvp7utFHGEPK8D8THxF6LJmyo5DUAzZeJALq3zYeKDXA9cNSi1/OyfqtQAu6wSYvkQFRKZVAWpMU2L2fzf7RiozO8NpW/96/tbdu0TtwbnyUYevIelbrp0RIQtyU7Lv3bdoSF4fYLEHGfwS/r/9kNqxWWmOYutJGAgsN07DSr3YsCSNgO01KMUeItl9ghJhGDYDi0lgdNilwD0mJMt3L7+1JXg6kzsEna4Llfi4RBi0qq4y7LOy1lOw0a6Q1NZyeU741NtAsuaRmAqNPwdyq1SQ71bpnul1IkZ+DlM4hbsg7I2I/6eg8UnMw6UHs3+A9mGoJ6fnLOqWg9InFOUf9LQ8wRrwW3XwrV4YTJETuxhJWlnmhNVfAnZ9DB8dTXcURAMbVRmFN4/UnJH9a8mAsYolf4Zb/
+// MeuDia-Signature: CemH2Z9ngqrTn/J1F32GpIugVdwGgeVRF5XKd63YpX3UC4hshoTicESEfBdUi6uu6NtmSxmcyRZchBJ6WY4YDP5pM46hd8nUFfq2el4pmySaxMC1ScU9c3t2MOxADdt2fIzeKc7BRtPjjbPbEU+XOlVtPJp3eCWIUspVXqF0RcS1yIPqnLyBwElLSSFXoK6eEZDihFDNKs+NhdtqmaN4vUrBlgnQNA8EPJyUf+Fpaa3FEZWz55iFJAAHf0sNZu7GdUXAfuEjI546dnduvBWiGR+P0WJ17XH03M55HtbR2CsQG3Crmu2t+5RzQlcAPLvPGveH6ae8icuVV00dmZkUfMkz6pWQL3T4+RBUzLeQ0dcKLH95De7R01s7JHBXitorOAl73MlGMmkl2AqaIgXSpMgVVnyTiIJChGZwy2v/RMolyGSvoKaL0CEqMJpsVpyjW4JH1mKB9u5OpIVcKRBhuQzBjgVAu7vGC3scK6vc9hctNDVE5rHXBurcWijH54tI
