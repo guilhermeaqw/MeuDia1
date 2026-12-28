@@ -40,7 +40,7 @@ class Dia {
  SolidColorBrush green=new SolidColorBrush(Color.FromRgb(17,33,55));
  Button Btn(string t,Action a,bool main=false){
  var b=new Button{Content=t,Padding=new Thickness(9,5,9,5),BorderThickness=new Thickness(0),Background=main?green:new SolidColorBrush(Color.FromArgb(90,255,255,255)),Foreground=main?Brushes.White:green,Cursor=System.Windows.Input.Cursors.Hand};
- var frame=new FrameworkElementFactory(typeof(Border));frame.SetValue(Border.CornerRadiusProperty,new CornerRadius(16));frame.SetValue(Border.BackgroundProperty,new TemplateBindingExtension(Control.BackgroundProperty));frame.SetValue(Border.PaddingProperty,new TemplateBindingExtension(Control.PaddingProperty));
+ var frame=new FrameworkElementFactory(typeof(Border));frame.SetValue(Border.CornerRadiusProperty,new CornerRadius(9));frame.SetValue(Border.BackgroundProperty,new TemplateBindingExtension(Control.BackgroundProperty));frame.SetValue(Border.PaddingProperty,new TemplateBindingExtension(Control.PaddingProperty));
  var presenter=new FrameworkElementFactory(typeof(ContentPresenter));presenter.SetValue(ContentPresenter.ContentProperty,new TemplateBindingExtension(ContentControl.ContentProperty));presenter.SetValue(FrameworkElement.HorizontalAlignmentProperty,new TemplateBindingExtension(Control.HorizontalContentAlignmentProperty));presenter.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);frame.AppendChild(presenter);b.Template=new ControlTemplate(typeof(Button)){VisualTree=frame};
  b.Margin=new Thickness(2,0,0,0);b.MouseEnter+=delegate{b.Opacity=.72;};b.MouseLeave+=delegate{b.Opacity=1;};
  b.Click+=delegate{a();};return b;
@@ -62,6 +62,27 @@ class Dia {
  static Brush Ink(string hex){return (Brush)new BrushConverter().ConvertFromString(hex);}
  Brush purple=Ink("#5847DB"),muted=Ink("#58647E");
  string[] colors={"#6249CE","#007D79","#AD466B","#2D68BD","#AC5907"};
+ TextBlock percent=new TextBlock(),money=new TextBlock();
+ HashSet<string> folded=new HashSet<string>();
+ Button add,addClient;
+ StackPanel tools=new StackPanel();
+ StackPanel notesArea=new StackPanel();
+ Border searchBox;
+ bool showNotes;
+ Button Icon(string glyph,string tip,Action click){
+ var b=Btn(glyph,click);b.FontFamily=new FontFamily("Segoe MDL2 Assets");b.FontSize=14;b.ToolTip=tip;b.Width=30;b.Height=30;b.Padding=new Thickness(0);b.Background=Brushes.Transparent;b.Foreground=muted;System.Windows.Automation.AutomationProperties.SetName(b,tip);return b;
+ }
+ void Field(Panel parent,string caption,FrameworkElement input){
+ var l=Label(caption,12,muted,true);l.Margin=new Thickness(1,9,0,4);parent.Children.Add(l);
+ parent.Children.Add(Tile(input,Ink("#F2F4FB"),8,3));System.Windows.Automation.AutomationProperties.SetName(input,caption);
+ }
+ void ResizeBoard(){board.MaxHeight=Math.Max(108,room-(showNotes?66:0)-(searchBox!=null&&searchBox.Visibility==Visibility.Visible?42:0));}
+ void Mode(bool form){
+ body.Visibility=form?Visibility.Collapsed:Visibility.Visible;
+ add.Visibility=addClient.Visibility=moreButton.Visibility=form?Visibility.Collapsed:Visibility.Visible;
+ status.Foreground=Brushes.Firebrick;status.Text="";
+ }
+ Button moreButton; Border backdrop;
  string[] states={"A fazer","Em curso","Revisão","Concluída"};
  string[] fills={"#E8EDF5","#FFE8BE","#E5DFFF","#CCF3E5"};
  string[] inks={"#47556C","#864B00","#5633AD","#00624C"};
@@ -82,30 +103,42 @@ class Dia {
  bool Done(Job j){return j.daily?j.done==day:!String.IsNullOrEmpty(j.done);}
  int Stage(Job j){return Done(j)?3:Math.Max(0,Math.Min(j.stage,2));}
  void CloseEditor(){
- foreach(FrameworkElement el in new FrameworkElement[]{name,price,daily,client,clientName}){var parent=el.Parent as Panel;if(parent!=null)parent.Children.Remove(el);}
+ foreach(FrameworkElement el in new FrameworkElement[]{name,price,daily,client,clientName}){var parent=el.Parent as Panel;if(parent!=null)parent.Children.Remove(el);else if(el.Parent is Border)((Border)el.Parent).Child=null;}
  editor.Visibility=Visibility.Collapsed;editor.Children.Clear();editing=null;renaming=null;
- name.Clear();price.Clear();clientName.Clear();daily.IsChecked=false;status.Text="";board.MaxHeight=room;
+ name.Clear();price.Clear();clientName.Clear();daily.IsChecked=false;Mode(false);ResizeBoard();
  }
  void OpenEditor(Job job,string group,bool customer){
  if(editor.Visibility==Visibility.Visible){status.Text="Salve ou cancele a edição primeiro.";return;}
- editing=job;renaming=customer?group:null;
+ Mode(true);editing=job;renaming=customer?group:null;
  editor.Visibility=Visibility.Visible;
- var form=new StackPanel();editor.Children.Add(Tile(form,Ink("#F0EEFF"),13,10));
- board.MaxHeight=Math.Max(70,room-(customer?93:173));
- var cancel=Btn("Cancelar",CloseEditor);
- var save=Btn("Salvar",delegate{Commit(customer);},true);save.Background=purple;
- Row(form,Label(customer?(group==null?"Novo cliente":"Editar cliente"):(job==null?"Nova tarefa":"Editar tarefa"),14,green,true),save,cancel);
+ var form=new StackPanel();editor.Children.Add(Tile(form,Brushes.White,16,16));
+ string heading=customer?(group==null?"Novo cliente":"Editar cliente"):(job==null?"Nova tarefa":"Editar tarefa");
+ Row(form,Label(heading,19,green,true),Icon("\uE711","Fechar sem salvar",CloseEditor));
  if(customer){
- clientName.Text=group??"";form.Children.Add(clientName);clientName.Focus();clientName.SelectAll();
+ clientName.Text=group??"";Field(form,"Nome do cliente",clientName);
  }else{
  name.Text=job==null?"":job.title;price.Text=job==null||job.price==0?"":job.price.ToString("0.00",br);
  daily.IsChecked=job!=null&&job.daily;
  client.Items.Clear();client.Items.Add("Sem cliente");foreach(string c in d.clients)client.Items.Add(c);
  client.SelectedIndex=d.clients.IndexOf(group??"")+1;
- form.Children.Add(name);client.Width=170;client.Height=29;
- Row(form,daily,price,Label("R$ ",12,muted),client);
- name.Focus();name.SelectAll();
+ Field(form,"O que precisa ser feito?",name);
+ client.Height=32;client.IsEditable=true;client.Text=group??"";client.IsTextSearchEnabled=false;
+ Field(form,"Cliente  ·  escolha ou digite um novo",client);
+ var pair=new StackPanel();daily.Margin=new Thickness(16,19,14,0);Row(form,pair,daily);
+ Field(pair,"Valor em R$  (opcional)",price);
  }
+ var save=Btn(job!=null||renaming!=null?"Salvar alterações":customer?"Criar cliente":"Criar tarefa",delegate{Commit(customer);},true);save.Background=purple;save.Padding=new Thickness(16,9,16,9);
+ var bottom=new DockPanel{Margin=new Thickness(0,18,0,0)};form.Children.Add(bottom);
+ foreach(Button b in new[]{save,Btn("Cancelar",CloseEditor)}){DockPanel.SetDock(b,Dock.Right);bottom.Children.Add(b);}
+ if(job!=null||renaming!=null){
+ var del=Btn("Excluir",delegate{busy=true;try{
+ string msg=customer?"Excluir o cliente "+group+"? As tarefas ficarão em Sem cliente.":"Excluir a tarefa "+job.title+"?";
+ if(MessageBox.Show(msg,"Meu Dia",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+ if(customer){d.clients.Remove(group);foreach(Job j in d.jobs)if(j.client==group)j.client="";}else d.jobs.Remove(job);
+ CloseEditor();Save();Render();
+ }finally{busy=false;}});del.Foreground=Ink("#B22E4B");del.HorizontalAlignment=HorizontalAlignment.Left;bottom.Children.Add(del);
+ }else bottom.Children.Add(new Border());
+ var input=customer?clientName:name;input.Focus();input.SelectAll();
  }
  void Commit(bool customer){
  if(customer){
@@ -118,12 +151,18 @@ class Dia {
  decimal v=0;string s=price.Text.Trim();
  if(name.Text.Trim()==""){status.Text="Digite o nome da tarefa.";return;}
  if(s!=""&&(!decimal.TryParse(s.Replace('.',','),NumberStyles.AllowDecimalPoint,br,out v)||v>999999999||decimal.Round(v,2)!=v)){status.Text="Use um valor como 80,50.";return;}
+ if(client.Text.Trim().Length>60){status.Text="Use até 60 caracteres no nome do cliente.";return;}
  var j=editing??new Job();bool ok=Done(j);j.title=name.Text.Trim();j.price=v;j.daily=daily.IsChecked==true;
- j.client=client.SelectedIndex>0?(string)client.SelectedItem:"";
+ string n=client.Text.Trim();
+ if(n.Length>60){status.Text="Use até 60 caracteres no nome do cliente.";return;}
+ if(String.Equals(n,"Sem cliente",StringComparison.OrdinalIgnoreCase))n="";
+ string found=d.clients.Find(c=>String.Equals(c,n,StringComparison.OrdinalIgnoreCase));
+ if(found==null&&n!="")d.clients.Add(n);
+ j.client=found??n;folded.Remove(j.client);
  if(!ok)j.done="";else if(j.daily)j.done=day;
  if(editing==null)d.jobs.Add(j);
  }
- CloseEditor();tab=0;search.Clear();Save();Render();
+ string reveal=customer?clientName.Text.Trim():client.Text.Trim();if(reveal=="Sem cliente")reveal="";folded.Remove(reveal);CloseEditor();tab=0;search.Clear();Save();Render();foreach(FrameworkElement part in list.Children)if(String.Equals((string)part.Tag,reveal,StringComparison.OrdinalIgnoreCase)){part.BringIntoView();break;}
  }
  void Item(Panel p,Job j){
  int stage=Stage(j);
@@ -139,24 +178,27 @@ class Dia {
  entry.Click+=delegate{j.stage=k==3?0:k;j.done=k==3?day:"";Save();Render();};choice.Items.Add(entry);}
  var pill=Btn(states[stage],delegate{choice.IsOpen=true;});pill.Width=94;pill.Height=28;pill.FontSize=12;choice.PlacementTarget=pill;
  pill.Foreground=Ink(inks[stage]);pill.Background=Ink(fills[stage]);pill.ToolTip="Mudar status";
- var del=Btn("×",delegate{if(editing==j){status.Text="Cancele a edição primeiro.";return;}
- busy=true;try{if(MessageBox.Show("Excluir "+j.title+"?","Meu Dia",MessageBoxButton.YesNo)==MessageBoxResult.Yes){d.jobs.Remove(j);Save();Render();}}finally{busy=false;}});
- del.ToolTip="Excluir tarefa";del.Foreground=muted;del.Background=Brushes.Transparent;
- var row=Row(p,edit,del,pill);row.Margin=new Thickness(0,3,0,3);
+ var done=Icon(stage==3?"\uE73E":"\uE739",stage==3?"Reabrir tarefa":"Concluir tarefa",delegate{
+ j.done=Done(j)?"":day;Save();Render();});done.Foreground=stage==3?Ink("#008463"):Ink("#8693AA");done.FontSize=16;
+ var pencil=Icon("\uE70F","Editar tarefa",delegate{OpenEditor(j,j.client,false);});pencil.FontSize=12;
+ var row=new DockPanel{Margin=new Thickness(0,4,0,4)};
+ foreach(var b in new[]{pencil,pill}){DockPanel.SetDock(b,Dock.Right);row.Children.Add(b);}
+ row.Children.Add(done);row.Children.Add(edit);p.Children.Add(row);
  }
  void Render(){
  day=DateTime.Today.ToString("yyyyMMdd");date.Text=DateTime.Today.ToString("ddd, d MMM",br);
  list.Children.Clear();tabs.Children.Clear();progress.Children.Clear();progress.ColumnDefinitions.Clear();
  int[] counts=new int[4];decimal total=0;
  foreach(Job j in d.jobs){counts[Stage(j)]++;if(j.done==day)total+=j.price;}
- summary.Text=(d.jobs.Count-counts[3])+" pendentes   ·   "+counts[3]+" concluídas"+(total>0?"   ·   "+total.ToString("C",br)+" hoje":"");
- string[] bar={"#BDC8DC","#F5AD3D","#8665E3","#12AC85"};
- for(int i=0;i<4;i++){
- int count=d.jobs.Count==0&&i==0?1:counts[i];if(count==0)continue;
- int col=progress.ColumnDefinitions.Count;progress.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(count,GridUnitType.Star)});
- var b=new Border{CornerRadius=new CornerRadius(2),Background=Ink(bar[i]),Margin=new Thickness(0,0,2,0),ToolTip=states[i]+" · "+counts[i]};Grid.SetColumn(b,col);progress.Children.Add(b);}
+ tools.Visibility=d.jobs.Count==0&&d.clients.Count==0&&search.Text==""?Visibility.Collapsed:Visibility.Visible;backdrop.Visibility=d.jobs.Count==0?Visibility.Collapsed:Visibility.Visible; int pending=d.jobs.Count-counts[3];
+ summary.Text=counts[3]+" de "+d.jobs.Count+" concluídas";
+ percent.Text=(d.jobs.Count==0?0:Math.Round(100.0*counts[3]/d.jobs.Count))+"%";
+ money.Text=total>0?total.ToString("C",br)+" hoje":pending==0?"Em dia":pending==1?"1 pendente":pending+" pendentes";
+ progress.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(counts[3],GridUnitType.Star)});
+ progress.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(Math.Max(d.jobs.Count==0?1:0,pending),GridUnitType.Star)});
+ progress.Background=Ink("#E1DEFA");progress.Children.Add(new Border{CornerRadius=new CornerRadius(3),Background=purple});
  string[] labels={"Todas","Pendentes","Concluídas"};
- for(int i=0;i<3;i++){int k=i;var t=Btn(labels[i],delegate{tab=k;Render();board.ScrollToTop();});t.FontSize=12;t.Background=tab==k?Ink("#E7E3FF"):Brushes.Transparent;t.Foreground=tab==k?purple:muted;tabs.Children.Add(t);}
+ for(int i=0;i<3;i++){int k=i;var t=Btn(labels[i],delegate{tab=k;Render();board.ScrollToTop();});t.FontSize=12;t.FontWeight=tab==k?FontWeights.SemiBold:FontWeights.Normal;t.Background=tab==k?Brushes.White:Brushes.Transparent;t.Foreground=tab==k?purple:muted;tabs.Children.Add(t);}
  var groups=new List<string>(d.clients);groups.Add("");
  string q=search.Text.Trim();int index=0;
  foreach(string group in groups){
@@ -165,15 +207,30 @@ class Dia {
  if(jobs.Count==0&&(group==""||tab!=0||group.IndexOf(q,StringComparison.OrdinalIgnoreCase)<0))continue;
  var panel=new StackPanel();var tile=Tile(panel,Ink("#F7FFFFFF"),14,10);tile.Margin=new Thickness(0,0,4,9);list.Children.Add(tile);
  string label=group==""?"Sem cliente":group;
- var head=Label(label+"   ·   "+jobs.Count,14,color,true);head.ToolTip=label;
- var plus=Btn("＋ Tarefa",delegate{OpenEditor(null,group,false);});plus.FontSize=12;plus.Foreground=color;plus.Background=Brushes.Transparent;
- var rename=Btn("Editar",delegate{OpenEditor(null,group,true);});rename.FontSize=11;rename.Foreground=muted;if(group=="")rename.Visibility=Visibility.Collapsed;
- var header=Row(panel,head,plus,rename);header.Margin=new Thickness(0,0,0,4);
- panel.Children.Add(new Border{Height=1,Background=Ink("#E6EAF2")});
+ tile.Tag=group;
+ bool closed=folded.Contains(group)&&q=="";
+ var header=new DockPanel();panel.Children.Add(header);
+ var plus=Icon("\uE710","Nova tarefa para "+label,delegate{OpenEditor(null,group,false);});plus.Foreground=purple;plus.Background=Ink("#F1EFFF");
+ var rename=Icon("\uE70F","Editar cliente",delegate{OpenEditor(null,group,true);});rename.FontSize=12;
+ if(group=="")rename.Visibility=Visibility.Collapsed;
+ var badge=Label(jobs.FindAll(Done).Count+"/"+jobs.Count,12,muted);badge.Margin=new Thickness(6,0,6,0);badge.ToolTip="Concluídas / total";
+ foreach(FrameworkElement el in new FrameworkElement[]{plus,rename,badge}){DockPanel.SetDock(el,Dock.Right);header.Children.Add(el);}
+ var main=Btn("",delegate{if(closed)folded.Remove(group);else folded.Add(group);if(search.Text!="")search.Clear();Render();});
+ main.HorizontalContentAlignment=HorizontalAlignment.Stretch;main.Padding=new Thickness(0);main.Background=Brushes.Transparent;main.ToolTip=label;
+ var h=new DockPanel();var initial=Label(group==""?"#":StringInfo.GetNextTextElement(label).ToUpper(br),13,Brushes.White,true);initial.TextAlignment=TextAlignment.Center;
+ var avatar=Tile(initial,color,9,0);avatar.Width=avatar.Height=30;avatar.Margin=new Thickness(0,0,9,0);h.Children.Add(avatar);
+ var arrow=Label(closed?"\uE76C":"\uE70D",10,muted);arrow.FontFamily=new FontFamily("Segoe MDL2 Assets");arrow.Margin=new Thickness(7,0,5,0);DockPanel.SetDock(arrow,Dock.Right);h.Children.Add(arrow);h.Children.Add(Label(label,15,green,true));main.Content=h;header.Children.Add(main);
+ if(closed)continue;
+ panel.Children.Add(new Border{Height=1,Background=Ink("#EBEEF6"),Margin=new Thickness(0,8,0,2)});
  foreach(Job j in jobs)Item(panel,j);
- if(jobs.Count==0)panel.Children.Add(Label("Nenhuma tarefa ainda",12,muted));
+ if(jobs.Count==0){var create=Btn("＋  Adicionar primeira tarefa",delegate{OpenEditor(null,group,false);});create.Foreground=purple;create.FontSize=13;panel.Children.Add(create);}
  }
- if(list.Children.Count==0){var empty=Label(d.clients.Count+d.jobs.Count==0?"Adicione um cliente ou crie sua primeira tarefa.":"Nenhuma tarefa neste filtro.",13,muted);empty.Margin=new Thickness(6,18,0,18);list.Children.Add(empty);}
+ if(d.jobs.Count==0&&d.clients.Count==0&&tab!=0){tab=0;Render();return;}
+ if(list.Children.Count==0){
+ var empty=new StackPanel{Margin=new Thickness(6,13,6,13)};
+ var line=Label(q!=""?"Nenhum resultado":tab==2?"Nenhuma tarefa concluída":tab==1?"Tudo em dia":"Por onde começar?",17,green,true);line.HorizontalAlignment=HorizontalAlignment.Center;empty.Children.Add(line);
+ var action=Btn(q!=""?"Limpar busca":tab!=0?"Ver todas":"＋  Criar tarefa",delegate{if(q!="")search.Clear();else if(tab!=0){tab=0;Render();}else OpenEditor(null,"",false);});action.Foreground=purple;action.Margin=new Thickness(0,6,0,0);empty.Children.Add(action);if(q==""&&tab==0){var hint=Label("Você pode incluir o cliente na própria tarefa.",12,muted);hint.HorizontalAlignment=HorizontalAlignment.Center;empty.Children.Add(hint);}
+ list.Children.Add(Tile(empty,Brushes.White,14,10));}
  }
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr p,IntPtr last,string cls,string text);
  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr w,IntPtr z,int x,int y,int cx,int cy,uint flags);
@@ -197,7 +254,7 @@ class Dia {
 
  [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr w,ref Pt p);
  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
- static void Log(string msg){try{File.AppendAllText(Path.Combine(Path.GetTempPath(),"MeuDia14.log"),msg+Environment.NewLine);}catch{}}
+ static void Log(string msg){try{File.AppendAllText(Path.Combine(Path.GetTempPath(),"MeuDia15.log"),msg+Environment.NewLine);}catch{}}
  static Screen Target(){
  Screen other=null;
  foreach(var m in Screen.AllScreens){
@@ -317,7 +374,7 @@ class Dia {
  InstallUpdate(code);
  }catch(Exception ex){Log(ex.ToString());MessageBox.Show(ex.Message,"Meu Dia");}
  }
- const int ReleaseNumber=14;
+ const int ReleaseNumber=15;
  DispatcherTimer updates=new DispatcherTimer();
  bool checking;
  static dynamic Github(string route){
@@ -416,7 +473,7 @@ class Dia {
  double scale;
  using(var g=System.Drawing.Graphics.FromHwnd(IntPtr.Zero))scale=g.DpiX/96.0;
  width=(int)Math.Ceiling(470*scale);height=Math.Min(Target().WorkingArea.Height-14,(int)Math.Ceiling(600*scale));
- room=Math.Max(125,height/scale-252);
+ room=Math.Max(125,height/scale-259);
  if(d.clients==null)d.clients=new List<string>();
  
  var card=new Border{VerticalAlignment=VerticalAlignment.Top,Child=new ScrollViewer{Content=root,MaxHeight=height/scale-39,VerticalScrollBarVisibility=ScrollBarVisibility.Auto},CornerRadius=new CornerRadius(23),BorderThickness=new Thickness(1.5),BorderBrush=Brushes.White,Padding=new Thickness(20,16,20,18),Background=new LinearGradientBrush(Color.FromArgb(242,248,250,255),Color.FromArgb(229,226,232,250),55)};
@@ -433,21 +490,34 @@ class Dia {
  var auto=new MenuItem{Header="Iniciar com o Windows"};auto.Click+=delegate{Startup();};menu.Items.Add(auto);
  var quit=new MenuItem{Header="Fechar Meu Dia"};quit.Click+=delegate{Save();if(status.Text=="")Application.Current.Shutdown();};menu.Items.Add(quit);
  var more=Btn("•••",delegate{menu.IsOpen=true;});menu.PlacementTarget=more;more.Height=32;more.ToolTip="Opções";
- var add=Btn("＋ Tarefa",delegate{OpenEditor(null,"",false);},true);add.Background=purple;
- var addClient=Btn("＋ Cliente",delegate{OpenEditor(null,null,true);});addClient.Foreground=purple;
- date.Foreground=muted;date.FontSize=12;date.VerticalAlignment=VerticalAlignment.Center;date.Margin=new Thickness(0,0,8,0);
- Row(root,title,more,add,addClient,date);
- root.Children.Add(body);status.FontSize=12;status.TextWrapping=TextWrapping.Wrap;body.Children.Add(status);
- summary.Foreground=muted;summary.FontSize=13;summary.Margin=new Thickness(0,3,0,4);body.Children.Add(summary);body.Children.Add(progress);
- foreach(var t in new[]{name,price,notes,clientName,search}){t.Padding=new Thickness(6);t.BorderThickness=new Thickness(0);t.Background=Brushes.White;t.Foreground=green;t.FontSize=13;}
- name.MaxLength=180;clientName.MaxLength=60;price.MaxLength=12;price.Width=68;name.ToolTip="Nome da tarefa";price.ToolTip="Valor";client.ToolTip="Cliente";
- search.Width=105;search.ToolTip="Buscar tarefa ou cliente";search.TextChanged+=delegate{Render();board.ScrollToTop();};
- var find=new StackPanel{Orientation=Orientation.Horizontal};find.Children.Add(Label("Buscar ",11,muted));find.Children.Add(search);
- Row(body,tabs,find);body.Children.Add(editor);board.MaxHeight=room;board.Content=list;board.Margin=new Thickness(0,6,0,0);body.Children.Add(board);
+ moreButton=more;more.Background=Brushes.Transparent;
+ add=Btn("＋ Nova tarefa",delegate{OpenEditor(null,"",false);},true);add.Background=purple;add.Padding=new Thickness(13,9,13,9);add.FontWeight=FontWeights.SemiBold;add.FontSize=13;
+ addClient=Btn("＋ Cliente",delegate{OpenEditor(null,null,true);});addClient.Foreground=purple;addClient.Background=Brushes.White;addClient.Padding=new Thickness(10,9,10,9);addClient.FontSize=13;addClient.Margin=new Thickness(0,0,5,0);addClient.Height=add.Height=37;
+ date.Foreground=muted;date.FontSize=12;date.Margin=new Thickness(1,1,0,0);
+ var heading=new StackPanel();heading.Children.Add(title);heading.Children.Add(date);
+ Row(root,heading,more,add,addClient);
+ root.Children.Add(body);root.Children.Add(editor);root.Children.Add(status);
+ status.FontSize=12;status.TextWrapping=TextWrapping.Wrap;
+ var stats=new StackPanel();backdrop=Tile(stats,Ink("#EDEAFF"),14,12);backdrop.Margin=new Thickness(0,8,0,9);body.Children.Add(backdrop);
+ percent.Foreground=purple;percent.FontSize=19;percent.FontWeight=FontWeights.Bold;percent.Margin=new Thickness(0,0,9,0);
+ summary.Foreground=green;summary.FontSize=13;summary.VerticalAlignment=VerticalAlignment.Center;
+ money.Foreground=purple;money.FontWeight=FontWeights.SemiBold;money.VerticalAlignment=VerticalAlignment.Center;money.FontSize=13;
+ var info=new DockPanel();DockPanel.SetDock(money,Dock.Right);info.Children.Add(money);info.Children.Add(percent);info.Children.Add(summary);stats.Children.Add(info);
+ progress.Margin=new Thickness(0,8,0,0);stats.Children.Add(progress);
+ foreach(var t in new[]{name,price,notes,clientName,search}){t.Padding=new Thickness(6);t.BorderThickness=new Thickness(0);t.Background=Brushes.Transparent;t.Foreground=green;t.FontSize=14;}
+ name.MaxLength=180;clientName.MaxLength=60;price.MaxLength=12;
+ search.TextChanged+=delegate{Render();board.ScrollToTop();};
+ var find=Icon("\uE721","Buscar tarefa ou cliente",delegate{searchBox.Visibility=searchBox.IsVisible?Visibility.Collapsed:Visibility.Visible;if(searchBox.IsVisible)search.Focus();else search.Clear();ResizeBoard();});
+ var findPanel=new DockPanel();var clear=Icon("\uE711","Fechar busca",delegate{search.Clear();searchBox.Visibility=Visibility.Collapsed;ResizeBoard();});DockPanel.SetDock(clear,Dock.Right);findPanel.Children.Add(clear);findPanel.Children.Add(Label("  Buscar ",12,muted));findPanel.Children.Add(search);
+ searchBox=Tile(findPanel,Brushes.White,9,3);searchBox.Visibility=Visibility.Collapsed;
+ var filterRow=new DockPanel();DockPanel.SetDock(find,Dock.Right);filterRow.Children.Add(find);tabs.HorizontalAlignment=HorizontalAlignment.Left;filterRow.Children.Add(Tile(tabs,Ink("#E6EAF5"),10,3));tools.Children.Add(filterRow);body.Children.Add(tools);body.Children.Add(searchBox);
+ board.Content=list;board.Margin=new Thickness(0,9,0,6);body.Children.Add(board);
  foreach(var t in new[]{name,price,clientName})t.KeyDown+=(o,e)=>{if(e.Key==System.Windows.Input.Key.Enter){e.Handled=true;Commit(o==clientName);}else if(e.Key==System.Windows.Input.Key.Escape)CloseEditor();};
- body.Children.Add(Label("Notas",13,green,true));
- notes.Height=51;notes.AcceptsReturn=true;notes.TextWrapping=TextWrapping.Wrap;notes.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;notes.Text=d.notes;notes.Background=Brushes.Transparent;
- var paper=Tile(notes,Ink("#CEFFFFFF"),12,2);paper.Margin=new Thickness(0,4,0,0);body.Children.Add(paper);
+ notes.Height=60;notes.AcceptsReturn=true;notes.TextWrapping=TextWrapping.Wrap;notes.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;notes.Text=d.notes;
+ showNotes=!String.IsNullOrWhiteSpace(d.notes);
+ Button noteToggle=null;Action refreshNotes=delegate{notes.Visibility=showNotes?Visibility.Visible:Visibility.Collapsed;noteToggle.Content=showNotes?"−   Notas":"＋   Notas";ResizeBoard();};
+ noteToggle=Btn("Notas",delegate{showNotes=!showNotes;refreshNotes();if(showNotes)notes.Focus();});noteToggle.HorizontalContentAlignment=HorizontalAlignment.Left;noteToggle.FontSize=13;noteToggle.FontWeight=FontWeights.SemiBold;noteToggle.Background=Brushes.Transparent;
+ notesArea.Children.Add(noteToggle);notesArea.Children.Add(notes);body.Children.Add(Tile(notesArea,Ink("#CBFFFFFF"),12,3));refreshNotes();
  saveTimer.Interval=TimeSpan.FromMilliseconds(450);saveTimer.Tick+=delegate{Save();};
  notes.TextChanged+=delegate{saveTimer.Stop();saveTimer.Start();};
  clock.Interval=TimeSpan.FromMinutes(1);clock.Tick+=delegate{if(day!=DateTime.Today.ToString("yyyyMMdd"))Render();};clock.Start();
@@ -461,7 +531,7 @@ class Dia {
  source.Disposed+=delegate{Application.Current.Shutdown();};
  Application.Current.SessionEnding+=delegate{Save();};
  Locate(true);
- tray=new System.Windows.Forms.NotifyIcon{Icon=System.Drawing.SystemIcons.Application,Text="Meu Dia 14",Visible=true};
+ tray=new System.Windows.Forms.NotifyIcon{Icon=System.Drawing.SystemIcons.Application,Text="Meu Dia 15",Visible=true};
  var options=new System.Windows.Forms.ContextMenu();
  updates.Interval=TimeSpan.FromMinutes(5);
  updates.Tick+=delegate{CheckUpdates(false);};
@@ -498,8 +568,8 @@ class Dia {
  if(!first){MessageBox.Show("Já existe uma versão aberta. Feche MeuDia.exe no Gerenciador de Tarefas e tente novamente.");return;}
  try{
  var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
- app.DispatcherUnhandledException+=(o,e)=>{Log(e.Exception.ToString());MessageBox.Show(e.Exception.Message,"Meu Dia 14");e.Handled=true;app.Shutdown();};instance=new Dia();app.Run();
+ app.DispatcherUnhandledException+=(o,e)=>{Log(e.Exception.ToString());MessageBox.Show(e.Exception.Message,"Meu Dia 15");e.Handled=true;app.Shutdown();};instance=new Dia();app.Run();
  }catch(Exception e){Log(e.ToString());MessageBox.Show(e.Message,"Meu Dia");}
  }}
 }
-// MeuDia-Signature: LITht9jP11zPEixB+FkqQZiXdanc222w+sFo1CTaKRdgd7pfRkhi/3ETO2W4PdLXbdGJn+gZskgpXaDeREi/gYUR2hLmRPEceYChL5lfS2JzyHwex4auCoNy3BYWvemgWWb/lklHLIvifWMqjS/iyyTUBz+QAn7wMLV1lQTbK9YHVo2ta9d2qgkL+rsEQvhrNrmHctNkQDk1+PUTq6wv9Lcu69ec3OXdTW8N0KJp+MtICKo5/HGTFRq24qak36AUPfpNaWu0qylNkEUq48dr+ceFsuOzdflyNUy6XHKTSIQ0LMzZso3NTqIPAn8fWcC9XNU5+k7txep3JdzU+stJiIQkEBpJoNKJpWuwQraw2XwaWqezYVRoQg81QKUzT+nHkCQJpUlgfP6vvMhzD4/L8qGWBoKTRNGCyYIvs3i94XKBAdx9YY41hKZnuWaGwJyVL8Q0AjFMvmgKkWgUKG0uASDyVlQn1ADofmajJykIXVTp7jq6lAS7zxwuH1pEKwsK
+// MeuDia-Signature: QaPziYb4J05ffd0Dr/RVsfLs7wNukOpOMM4z94SlwfiSkObFxTx4+1zZ+AFwfSbYWVSXobUCekh65QLuxI9/VTJdFKu5g02hOXtMbaM+1UKrqK0r7Xs1lIC9tNc3ye1hrwfA+5Bl5Ue2S45wPiQcF6qYTh4vSW3UwnM6KE83+SR83TWSOrby+B6F4ZAkRhDX+afVH6C9+rRRGQv7BM84H4VdCZtNpAfhs5FdJg3DXIEowQzLnmJ50KoqZKx00jfJlCP/+Q/KBYaAR5VFp6LLCxwwj/z0FPq6Zq4wZAZVfmNshD8sIUtijTk9aKqQofkdHw6UTd+ch1DFURznFyicPeCiTa+e3QvHvuDBs6NDeAuLh9QXCg18WwpgssSENojoSROvVRS9+Dj0e8PjVKGqwqfLffGQTGY4lN0RIE82JV/VKYEqAwXqoPCLVOKuaGxw8a62xZMJMV38AN/hdM84baSJFVUmTE0Ro3Dau0XCFwyzulluYJ4A4zmHzXBgRZRL
