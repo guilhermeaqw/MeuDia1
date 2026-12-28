@@ -22,6 +22,7 @@ public class Rate { public string project,section; public decimal amount; }
 // A null section identifies the project header. Empty names are valid for unassigned tasks.
 public class FoldPreference { public string project,section; public bool closed; }
 public class Data {
+ public int desktopDim=14;
  public bool dockEnabled=true;
  public List<string> dockApps;
  public string dockScreen="";
@@ -234,6 +235,7 @@ class Dia {
  foreach(Job t in Peers(project,part))t.price=value;
  }
  void Migrate(){
+ if(Array.IndexOf(dimLevels,d.desktopDim)<0)d.desktopDim=14;
  if(Array.IndexOf(finishes,d.background)<0)d.background=finishes[0];
  if(d.folds==null)d.folds=new List<FoldPreference>();
  if(d.rates==null)d.rates=new List<Rate>();
@@ -940,7 +942,7 @@ class Dia {
 
  [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr w,ref Pt p);
  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
- static void Log(string msg){try{File.AppendAllText(Path.Combine(Path.GetTempPath(),"MeuDia29.log"),msg+Environment.NewLine);}catch{}}
+ static void Log(string msg){try{File.AppendAllText(Path.Combine(Path.GetTempPath(),"MeuDia30.log"),msg+Environment.NewLine);}catch{}}
  static Screen Target(){
  Screen other=null;
  foreach(var m in Screen.AllScreens){
@@ -1037,6 +1039,59 @@ class Dia {
  if(!IsWindowVisible(source.Handle))throw new Exception("O Windows ocultou o painel. Verifique se os ícones da área de trabalho estão visíveis.");
  }
  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr w,int command);
+ // A constant-alpha, noninteractive child of Explorer. No desktop capture or render loop.
+ [DllImport("user32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+ static extern IntPtr CreateWindowEx(uint ex,string cls,string title,uint style,int x,int y,int width,int height,IntPtr parent,IntPtr menu,IntPtr module,IntPtr param);
+ [DllImport("user32.dll",SetLastError=true)] static extern bool SetLayeredWindowAttributes(IntPtr handle,uint color,byte opacity,uint flags);
+ [DllImport("user32.dll")] static extern bool DestroyWindow(IntPtr handle);
+ IntPtr shade=IntPtr.Zero;
+ static readonly int[] dimLevels={0,8,14,22,32};
+ static readonly string[] dimLabels={"Desligado","Suave · 8%","Leve · 14%","Médio · 22%","Intenso · 32%"};
+ void ClearShade(){
+ if(shade!=IntPtr.Zero){DestroyWindow(shade);shade=IntPtr.Zero;}
+ }
+ void DimMenu(ContextMenu menu){
+ var group=new MenuItem{Header="Escurecer área de trabalho"};
+ for(int i=0;i<dimLevels.Length;i++){
+ int level=dimLevels[i];
+ var item=new MenuItem{Header=dimLabels[i],IsChecked=d.desktopDim==level};
+ item.Click+=delegate{
+ d.desktopDim=level;
+ if(!ApplyShade()){d.desktopDim=0;ClearShade();}
+ foreach(MenuItem option in group.Items)option.IsChecked=(int)option.Tag==d.desktopDim;
+ Save();
+ if(d.desktopDim!=level)status.Text="Não foi possível escurecer a área de trabalho.";
+ };
+ item.Tag=level;group.Items.Add(item);
+ }
+ menu.Items.Insert(4,group);
+ }
+ bool ApplyShade(){
+ if(d.desktopDim==0){ClearShade();return true;}
+ if(host==IntPtr.Zero)return false;
+ RectI r;
+ var icons=FindWindowEx(host,IntPtr.Zero,"SysListView32",null);
+ if(icons==IntPtr.Zero||!GetClientRect(host,out r)||r.R<=0||r.B<=0)return false;
+ if(shade==IntPtr.Zero){
+ // WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT, disabled black rectangle.
+ shade=CreateWindowEx(0x08080020,"STATIC","Meu Dia - Foco",0x48000004,0,0,1,1,host,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero);
+ if(shade==IntPtr.Zero){Log("Foco: janela "+Marshal.GetLastWin32Error());return false;}
+ }
+ byte alpha=(byte)Math.Round(d.desktopDim*2.55);
+ if(!SetLayeredWindowAttributes(shade,0,alpha,2)){Log("Foco: alfa "+Marshal.GetLastWin32Error());ClearShade();return false;}
+ // Preserve all existing siblings, slotting this layer directly above the desktop icons.
+ var above=GetWindow(icons,3);
+ uint flags=above==shade?0x54u:0x50u;
+ if(!SetWindowPos(shade,above==shade?IntPtr.Zero:above,0,0,r.R,r.B,flags)){ClearShade();return false;}
+ Log("Foco "+d.desktopDim+"% · "+r.R+"x"+r.B);
+ return true;
+ }
+ void MaintainDesktop(){
+ KeepClickable(source);KeepClickable(launcher);
+ if(shade==IntPtr.Zero)return;
+ var icons=FindWindowEx(host,IntPtr.Zero,"SysListView32",null);
+ if(icons!=IntPtr.Zero&&GetWindow(icons,3)!=shade)ApplyShade();
+ }
  void KeepClickable(HwndSource window){
  // The Explorer icon list can move above the gadget after a desktop refresh.
  // Raise only within the desktop parent, never above application windows.
@@ -1508,7 +1563,7 @@ class Dia {
  InstallUpdate(code);
  }catch(Exception ex){Log(ex.ToString());MessageBox.Show(ex.Message,"Meu Dia");}
  }
- const int ReleaseNumber=29;
+ const int ReleaseNumber=30;
  DispatcherTimer updates=new DispatcherTimer();
  bool checking;
  static dynamic Github(string route){
@@ -1629,7 +1684,7 @@ class Dia {
  var more=Icon("\uE713","Opções",delegate{menu.IsOpen=true;});menu.PlacementTarget=more;more.Height=32;more.ToolTip="Opções";
  more.Background=Brushes.Transparent;
  add=Btn("＋ Nova tarefa",delegate{OpenEditor(null,null,false);},true);add.Background=purple;add.Padding=new Thickness(13,9,13,9);add.FontWeight=FontWeights.SemiBold;add.FontSize=13;
- var newGroup=new MenuItem{Header="Novo projeto"};newGroup.Click+=delegate{OpenEditor(null,null,true);};menu.Items.Insert(0,newGroup);CurrencyMenu(menu);BackgroundMenu(menu);RegisterDock(menu);
+ var newGroup=new MenuItem{Header="Novo projeto"};newGroup.Click+=delegate{OpenEditor(null,null,true);};menu.Items.Insert(0,newGroup);CurrencyMenu(menu);BackgroundMenu(menu);RegisterDock(menu);DimMenu(menu);
  date.Foreground=muted;date.FontSize=12;date.Margin=new Thickness(1,1,0,0);
  var heading=new StackPanel();heading.Children.Add(title);heading.Children.Add(date);
   Orb(add);surface=card;card.LayoutTransform=zoomPanel;FitPanel();
@@ -1676,11 +1731,11 @@ class Dia {
  source.CompositionTarget.BackgroundColor=Colors.Transparent;glass=new Border{Child=Frame(card),CornerRadius=new CornerRadius(24),VerticalAlignment=VerticalAlignment.Top};source.SizeToContent=SizeToContent.Manual;source.RootVisual=glass;
  source.Disposed+=delegate{Application.Current.Shutdown();};
  Application.Current.SessionEnding+=delegate{Save();};
- Locate(true);RefreshDock();
+ Locate(true);RefreshDock();ApplyShade();
  Application.Current.Exit+=delegate{DisposeDock();};
  var checkLayer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};
- checkLayer.Tick+=delegate{KeepClickable(source);KeepClickable(launcher);};checkLayer.Start();
- Application.Current.Exit+=delegate{checkLayer.Stop();};
+ checkLayer.Tick+=delegate{MaintainDesktop();};checkLayer.Start();
+ Application.Current.Exit+=delegate{checkLayer.Stop();ClearShade();};
  // Wait for Windows to finish a wallpaper or display change before refreshing the cached image.
  var refresh=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(250)};
  refresh.Tick+=delegate{
@@ -1692,7 +1747,7 @@ class Dia {
  if(e.Category==Microsoft.Win32.UserPreferenceCategory.Desktop||e.Category==Microsoft.Win32.UserPreferenceCategory.General)
  glass.Dispatcher.BeginInvoke(queueRefresh);
  };
- EventHandler display=(o,e)=>glass.Dispatcher.BeginInvoke(new Action(delegate{queueRefresh();RefreshDock();}));
+ EventHandler display=(o,e)=>glass.Dispatcher.BeginInvoke(new Action(delegate{queueRefresh();RefreshDock();ApplyShade();}));
  Microsoft.Win32.SystemEvents.UserPreferenceChanged+=preference;
  Microsoft.Win32.SystemEvents.DisplaySettingsChanged+=display;
  Application.Current.Exit+=delegate{
@@ -1700,7 +1755,7 @@ class Dia {
  Microsoft.Win32.SystemEvents.UserPreferenceChanged-=preference;
  Microsoft.Win32.SystemEvents.DisplaySettingsChanged-=display;
  };
- tray=new System.Windows.Forms.NotifyIcon{Icon=System.Drawing.SystemIcons.Application,Text="Meu Dia 29",Visible=true};
+ tray=new System.Windows.Forms.NotifyIcon{Icon=System.Drawing.SystemIcons.Application,Text="Meu Dia 30",Visible=true};
  var options=new System.Windows.Forms.ContextMenu();
  updates.Interval=TimeSpan.FromMinutes(5);
  updates.Tick+=delegate{CheckUpdates(false);};
@@ -1737,8 +1792,8 @@ class Dia {
  if(!first){MessageBox.Show("Já existe uma versão aberta. Feche MeuDia.exe no Gerenciador de Tarefas e tente novamente.");return;}
  try{
  var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
- app.DispatcherUnhandledException+=(o,e)=>{Log(e.Exception.ToString());MessageBox.Show(e.Exception.Message,"Meu Dia 29");e.Handled=true;app.Shutdown();};instance=new Dia();app.Run();
+ app.DispatcherUnhandledException+=(o,e)=>{Log(e.Exception.ToString());MessageBox.Show(e.Exception.Message,"Meu Dia 30");e.Handled=true;app.Shutdown();};instance=new Dia();app.Run();
  }catch(Exception e){Log(e.ToString());MessageBox.Show(e.Message,"Meu Dia");}
  }}
 }
-// MeuDia-Signature: CemH2Z9ngqrTn/J1F32GpIugVdwGgeVRF5XKd63YpX3UC4hshoTicESEfBdUi6uu6NtmSxmcyRZchBJ6WY4YDP5pM46hd8nUFfq2el4pmySaxMC1ScU9c3t2MOxADdt2fIzeKc7BRtPjjbPbEU+XOlVtPJp3eCWIUspVXqF0RcS1yIPqnLyBwElLSSFXoK6eEZDihFDNKs+NhdtqmaN4vUrBlgnQNA8EPJyUf+Fpaa3FEZWz55iFJAAHf0sNZu7GdUXAfuEjI546dnduvBWiGR+P0WJ17XH03M55HtbR2CsQG3Crmu2t+5RzQlcAPLvPGveH6ae8icuVV00dmZkUfMkz6pWQL3T4+RBUzLeQ0dcKLH95De7R01s7JHBXitorOAl73MlGMmkl2AqaIgXSpMgVVnyTiIJChGZwy2v/RMolyGSvoKaL0CEqMJpsVpyjW4JH1mKB9u5OpIVcKRBhuQzBjgVAu7vGC3scK6vc9hctNDVE5rHXBurcWijH54tI
+// MeuDia-Signature: CV6jhUgv7gvJiG5+vl+0yC77R3aMiA7hpUqmNCyqG0Yh4AQABp4DGmiUHFBc7tnZBoRFGhmg84h/RkW6/zgxf8gz4QNEuUBbGUycp7xxjeoaxbo1gDf3eHYexajlufmmNWG5MQF+HbU3sFPDQ97CSIa9v+wopIy0UTQZdhEMbGYDZz8UOh8wK2LaydFGKPctKMXZbGuPY+4eYOFtK2tY6PyFk0tQUPAJWtFnysDwzCD0EEXCLeUengBWmtOPtI9GPD/DAaHLNd4TH/kEmIsmtPbmyQ72lXwlgfGr3r91aM0Fl+bnlMSh4MCmfuCiWJq8X3txDtNqdE4gQOhD9C7ArbSEQl3t/GQpeGdH1A2MCUFIGFmJeJvA9iok/Q2m94D6YcGcnQOCWR2w0Ld+SIuN7p8smWHJsSIS2m3rqhHAet49b/R7Pk9pp3WULqGumaAurx6s9MQ2g9GA3FZ00smxSCasZnlK8QGywwQFByCOwaczZWhekWcvA4/yVXycAVz3
