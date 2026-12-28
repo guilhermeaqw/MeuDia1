@@ -940,7 +940,7 @@ class Dia {
 
  [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr w,ref Pt p);
  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
- static void Log(string msg){try{File.AppendAllText(Path.Combine(Path.GetTempPath(),"MeuDia27.log"),msg+Environment.NewLine);}catch{}}
+ static void Log(string msg){try{File.AppendAllText(Path.Combine(Path.GetTempPath(),"MeuDia28.log"),msg+Environment.NewLine);}catch{}}
  static Screen Target(){
  Screen other=null;
  foreach(var m in Screen.AllScreens){
@@ -1060,13 +1060,14 @@ class Dia {
  static string current=System.Reflection.Assembly.GetExecutingAssembly().Location;
  // The launcher is a second desktop surface on the existing WPF dispatcher.
  HwndSource launcher;
- const double Slot=55;
+ const double Slot=56;
  const int MaxApps=18;
  double dockScale=1;
  readonly List<DockItem> launchers=new List<DockItem>();
  class DockItem{
  public ScaleTransform zoom=new ScaleTransform();
  public TranslateTransform lift=new TranslateTransform();
+ public Border marker=new Border{Width=14,Height=3,CornerRadius=new CornerRadius(1.5),Background=Ink("#9782FA"),Opacity=0,VerticalAlignment=VerticalAlignment.Bottom,Margin=new Thickness(0,0,0,2)};
  public double target,current;
  }
  bool animatingDock;
@@ -1097,7 +1098,8 @@ class Dia {
  if(item.current==value)continue;
  item.current=value;
  item.zoom.ScaleX=item.zoom.ScaleY=1+.34*value;
- item.lift.Y=-13*value;
+ item.lift.Y=-12*value;
+ item.marker.Opacity=Math.Max(0,(value-.4)/.6);
  }
  if(!moving)StopDockMotion();
  }
@@ -1137,7 +1139,33 @@ class Dia {
  }
  }
  readonly Dictionary<string,BitmapSource> appImages=new Dictionary<string,BitmapSource>(StringComparer.OrdinalIgnoreCase);
+ // Simple vector artwork for the three legacy Windows icons that alias at small sizes.
+ static FrameworkElement UtilityIcon(string name){
+ var canvas=new Canvas{Width=36,Height=36};
+ Action<double,double,double,double,double,string> block=(x,y,w,h,r,c)=>{
+ var piece=new Border{Width=w,Height=h,CornerRadius=new CornerRadius(r),Background=Ink(c)};
+ Canvas.SetLeft(piece,x);Canvas.SetTop(piece,y);canvas.Children.Add(piece);
+ };
+ if(name=="explorer"){
+ block(1,5,16,12,3,"#F7AC40");block(1,8,34,23,4,"#F7AC40");
+ block(4,11,28,14,2,"#FFE5A4");block(1,14,34,18,4,"#FFD05A");
+ block(10,26,16,6,2,"#4781D0");block(13,26,10,3,1,"#84BAEA");
+ }else if(name=="notepad"){
+ block(5,3,27,31,5,"#479DC0");block(4,3,27,29,4,"#A1DEEF");
+ block(4,6,27,5,0,"#68BFDE");
+ for(int i=0;i<4;i++)block(8+6*i,1,2,7,1.2,"#34637B");
+ for(int i=0;i<3;i++)block(9,15+5*i,i==2?11:17,2,1,"#427C9C");
+ }else{
+ block(4,1,28,34,6,"#7165D6");block(8,5,20,8,2,"#262345");
+ for(int i=0;i<3;i++)for(int k=0;k<3;k++)block(8+k*8,16+i*6,4,4,1.5,k==2?"#FFD079":"#C7BFFF");
+ }
+ return canvas;
+ }
  FrameworkElement AppImage(string path){
+ if(Same(path,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe")))return UtilityIcon("explorer");
+ string system=Environment.GetFolderPath(Environment.SpecialFolder.System);
+ if(Same(path,Path.Combine(system,"notepad.exe")))return UtilityIcon("notepad");
+ if(Same(path,Path.Combine(system,"calc.exe")))return UtilityIcon("calc");
  try{
  BitmapSource bitmap;
  if(!appImages.TryGetValue(path,out bitmap)){
@@ -1146,7 +1174,7 @@ class Dia {
  bitmap=Imaging.CreateBitmapSourceFromHIcon(icon.Handle,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions());
  bitmap.Freeze();appImages[path]=bitmap;
  }}
- var image=new System.Windows.Controls.Image{Source=bitmap,Width=34,Height=34};
+ var image=new System.Windows.Controls.Image{Source=bitmap,Width=32,Height=32,SnapsToDevicePixels=true};
  RenderOptions.SetBitmapScalingMode(image,BitmapScalingMode.HighQuality);return image;
  }catch(Exception){ }
  var fallback=Label("\uE8A5",25,green);fallback.FontFamily=new FontFamily("Segoe MDL2 Assets");return fallback;
@@ -1202,21 +1230,32 @@ class Dia {
  var options=new MenuItem{Header="Dock"};
  menu.Opened+=delegate{options.Items.Clear();DockOptions(options);};menu.Items.Insert(3,options);
  }
+ // Fixed hit targets and a separate template: no glossy overlay or hover scaling on the button itself.
+ static readonly ControlTemplate dockShape=(ControlTemplate)System.Windows.Markup.XamlReader.Parse(@"
+ <ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='Button'>
+ <Border Background='Transparent'><ContentPresenter/></Border></ControlTemplate>");
  Button DockButton(string name,FrameworkElement content,Action action){
- var b=Btn("",action);
- b.ToolTip=new ToolTip{Content=name,Placement=System.Windows.Controls.Primitives.PlacementMode.Top,VerticalOffset=-12,Background=Ink("#F21A1A21"),Foreground=green,BorderBrush=Ink("#36FFFFFF"),Padding=new Thickness(9,5,9,5)};
+ var b=new AnimatedButton{Template=dockShape,Width=Slot,Height=56,Cursor=System.Windows.Input.Cursors.Hand};
+ b.Click+=delegate{action();};
+ b.ToolTip=new ToolTip{Content=name,Placement=System.Windows.Controls.Primitives.PlacementMode.Top,VerticalOffset=-12,Background=Ink("#201F28"),Foreground=Ink("#D1CDE0"),BorderThickness=new Thickness(0),Padding=new Thickness(9,5,9,5)};
  ToolTipService.SetInitialShowDelay(b,350);
  System.Windows.Automation.AutomationProperties.SetName(b,name);
- b.Width=Slot;b.Height=56;b.Margin=new Thickness(0);b.Padding=new Thickness(0);b.Background=Brushes.Transparent;
  var item=new DockItem();launchers.Add(item);
- var group=new TransformGroup();group.Children.Add(item.zoom);group.Children.Add(item.lift);
- content.RenderTransformOrigin=new Point(.5,.5);content.RenderTransform=group;content.IsHitTestVisible=false;
- b.Content=content;
+ var press=new ScaleTransform();
+ b.PressChanged=delegate{
+ var ease=Ease(b.IsPressed?.91:1,b.IsPressed?65:140);
+ press.BeginAnimation(ScaleTransform.ScaleXProperty,ease);
+ press.BeginAnimation(ScaleTransform.ScaleYProperty,ease);
+ };
+ var group=new TransformGroup();group.Children.Add(press);group.Children.Add(item.zoom);group.Children.Add(item.lift);
+ content.RenderTransformOrigin=new Point(.5,.5);content.RenderTransform=group;
+ var face=new Grid{IsHitTestVisible=false};
+ face.Children.Add(item.marker);face.Children.Add(content);b.Content=face;
  return b;
  }
  Grid DockVisual(){
  StopDockMotion();pointerX=double.NaN;launchers.Clear();
- var box=new Grid();
+ var box=new Grid{UseLayoutRounding=true,SnapsToDevicePixels=true};
  var row=new StackPanel{Orientation=Orientation.Horizontal,Background=Brushes.Transparent};
  foreach(string path in d.dockApps){
  string app=path;int i=launchers.Count;
@@ -1230,12 +1269,15 @@ class Dia {
  actions.Items.Add(Command("Remover do dock",delegate{d.dockApps.Remove(app);appImages.Remove(app);DockChanged();}));
  };button.ContextMenu=actions;row.Children.Add(button);
  }
- var plus=Label("+",24,green);plus.HorizontalAlignment=HorizontalAlignment.Center;
- var disk=Tile(plus,Spectrum(),18,0);disk.Width=disk.Height=36;
+ var plus=new Grid();
+ plus.Children.Add(new Border{Width=14,Height=2,CornerRadius=new CornerRadius(1),Background=Ink("#B2A4FF")});
+ plus.Children.Add(new Border{Width=2,Height=14,CornerRadius=new CornerRadius(1),Background=Ink("#B2A4FF")});
+ var disk=Tile(plus,Ink("#302C47"),11,0);disk.Width=disk.Height=32;
  var addApp=DockButton("Adicionar aplicativos",disk,AddApp);
  var choices=AnimatedMenu();DockOptions(choices);addApp.ContextMenu=choices;
+ if(d.dockApps.Count>0)((Grid)addApp.Content).Children.Add(new Border{HorizontalAlignment=HorizontalAlignment.Left,Height=24,Width=1,Background=Ink("#393743")});
  row.Children.Add(addApp);
- var plate=new Border{Child=row,VerticalAlignment=VerticalAlignment.Bottom,HorizontalAlignment=HorizontalAlignment.Center,CornerRadius=new CornerRadius(24),BorderBrush=Ink("#46FFFFFF"),BorderThickness=new Thickness(1),Padding=new Thickness(8,3,8,3),Background=new LinearGradientBrush(Color.FromArgb(244,36,36,44),Color.FromArgb(246,16,16,21),90)};
+ var plate=new Border{Child=row,VerticalAlignment=VerticalAlignment.Bottom,HorizontalAlignment=HorizontalAlignment.Center,CornerRadius=new CornerRadius(21),Padding=new Thickness(10,4,10,4),Background=Ink("#17171E")};
  box.Children.Add(plate);
  row.MouseMove+=(o,e)=>AimDock(e.GetPosition(row).X);
  row.MouseLeave+=delegate{AimDock(-500);};
@@ -1249,7 +1291,7 @@ class Dia {
  launchers.Clear();appImages.Clear();return;
  }
  var area=DockScreen().WorkingArea;
- double logicalWidth=Slot*(d.dockApps.Count+1)+22;
+ double logicalWidth=Slot*(d.dockApps.Count+1)+24;
  dockScale=Math.Min(dpi,(area.Width-20)/logicalWidth);
  int w=(int)Math.Ceiling(logicalWidth*dockScale),h=(int)Math.Ceiling(92*dockScale);
  var pt=new Pt{X=area.Left+(area.Width-w)/2,Y=area.Bottom-h-(int)Math.Round(10*dpi)};
@@ -1308,7 +1350,7 @@ class Dia {
  InstallUpdate(code);
  }catch(Exception ex){Log(ex.ToString());MessageBox.Show(ex.Message,"Meu Dia");}
  }
- const int ReleaseNumber=27;
+ const int ReleaseNumber=28;
  DispatcherTimer updates=new DispatcherTimer();
  bool checking;
  static dynamic Github(string route){
@@ -1500,7 +1542,7 @@ class Dia {
  Microsoft.Win32.SystemEvents.UserPreferenceChanged-=preference;
  Microsoft.Win32.SystemEvents.DisplaySettingsChanged-=display;
  };
- tray=new System.Windows.Forms.NotifyIcon{Icon=System.Drawing.SystemIcons.Application,Text="Meu Dia 27",Visible=true};
+ tray=new System.Windows.Forms.NotifyIcon{Icon=System.Drawing.SystemIcons.Application,Text="Meu Dia 28",Visible=true};
  var options=new System.Windows.Forms.ContextMenu();
  updates.Interval=TimeSpan.FromMinutes(5);
  updates.Tick+=delegate{CheckUpdates(false);};
@@ -1537,8 +1579,8 @@ class Dia {
  if(!first){MessageBox.Show("Já existe uma versão aberta. Feche MeuDia.exe no Gerenciador de Tarefas e tente novamente.");return;}
  try{
  var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
- app.DispatcherUnhandledException+=(o,e)=>{Log(e.Exception.ToString());MessageBox.Show(e.Exception.Message,"Meu Dia 27");e.Handled=true;app.Shutdown();};instance=new Dia();app.Run();
+ app.DispatcherUnhandledException+=(o,e)=>{Log(e.Exception.ToString());MessageBox.Show(e.Exception.Message,"Meu Dia 28");e.Handled=true;app.Shutdown();};instance=new Dia();app.Run();
  }catch(Exception e){Log(e.ToString());MessageBox.Show(e.Message,"Meu Dia");}
  }}
 }
-// MeuDia-Signature: diKr4qRzuwYUpkDrELbcwwdpHUsTLKV8JNYp3UeZO+6TcS2xIQdqoy0HVAi0NuBsYUjHYk/S4lC1f9hhqZEweZeL4SkRUDtORTPyJXA82nb/vNzyjs4n9LmG6kUJc0RggOGiFHovnVMAKjF7FcOT6SAMaDiqv/bpBOIbK4stULFiESAIlIa3I4MkkRHffJghc38gIs3dDTBWaei9L7j8nQSV0kFoRxbQLE309SPHKsyWcs0jWWYi9ajIXMLjMtkmHgBPmPXQae1+DlnUCBIbQ9U2Q2usNdSc/rQ1J0x9mNRxEVhouOGvhQ/7snRhOXDm0x8tKSmOdt0DDv11s8+ZQeUD4AHwlk7pPdcBAzDHSbsyUxilNrGe2YhXby4mx4CFxzuG3oUcE4lLB0vT4YMVwmZ1y0H4HmJZkQowM0fNZG3i/lXl3NlQSJ6K9uEmHWIqbGHrm7Z57YCN8vFUzXuvQn7V44xr70r82XG63kJU7q8hzjgnZ3IPdC3MEPPSVIm3
+// MeuDia-Signature: qgT/wk/Xf8+MWxq4G2RfTdKXzMWfLHmxEHTdZ7oFCC223dKJKE7eHxk+tR42cy9V83UUtBdext/rVcyzNuV5oKeEEADc6ukwLOy2qvp7utFHGEPK8D8THxF6LJmyo5DUAzZeJALq3zYeKDXA9cNSi1/OyfqtQAu6wSYvkQFRKZVAWpMU2L2fzf7RiozO8NpW/96/tbdu0TtwbnyUYevIelbrp0RIQtyU7Lv3bdoSF4fYLEHGfwS/r/9kNqxWWmOYutJGAgsN07DSr3YsCSNgO01KMUeItl9ghJhGDYDi0lgdNilwD0mJMt3L7+1JXg6kzsEna4Llfi4RBi0qq4y7LOy1lOw0a6Q1NZyeU741NtAsuaRmAqNPwdyq1SQ71bpnul1IkZ+DlM4hbsg7I2I/6eg8UnMw6UHs3+A9mGoJ6fnLOqWg9InFOUf9LQ8wRrwW3XwrV4YTJETuxhJWlnmhNVfAnZ9DB8dTXcURAMbVRmFN4/UnJH9a8mAsYolf4Zb/
