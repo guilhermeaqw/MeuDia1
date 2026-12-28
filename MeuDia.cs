@@ -1,0 +1,377 @@
+using System;
+// MeuDia-Update-v1
+using System.IO;
+using System.Windows.Media.Imaging;
+using Screen=System.Windows.Forms.Screen;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Interop;
+using System.Windows.Threading;
+using System.Runtime.InteropServices;
+using System.Web.Script.Serialization;
+public class Job {
+ public string title,done="";
+ public bool daily;
+ public decimal price;
+}
+public class Data {
+ public List<Job> jobs=new List<Job>();
+ public string notes="";
+ public double x=-1,y=-1; public string screen="";
+}
+class Dia {
+ [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h,int n);
+ [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr h,int n,int v);
+ static string file=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MeuDia","dia.json");
+ JavaScriptSerializer json=new JavaScriptSerializer();
+ Data d=new Data();
+ CultureInfo br=new CultureInfo("pt-BR");
+ StackPanel root=new StackPanel(),body=new StackPanel(),list=new StackPanel();
+ TextBox name=new TextBox(),price=new TextBox(),notes=new TextBox();
+ CheckBox daily=new CheckBox{Content="Todo dia",VerticalAlignment=VerticalAlignment.Center};
+ TextBlock summary=new TextBlock(),date=new TextBlock(),status=new TextBlock{Foreground=Brushes.Firebrick};
+ DispatcherTimer saveTimer=new DispatcherTimer(),clock=new DispatcherTimer();
+ string day="";
+ SolidColorBrush green=new SolidColorBrush(Color.FromRgb(17,33,55));
+ Button Btn(string t,Action a,bool main=false){
+ var b=new Button{Content=t,Padding=new Thickness(9,5,9,5),BorderThickness=new Thickness(0),Background=main?green:new SolidColorBrush(Color.FromArgb(90,255,255,255)),Foreground=main?Brushes.White:green,Cursor=System.Windows.Input.Cursors.Hand};
+ var frame=new FrameworkElementFactory(typeof(Border));frame.SetValue(Border.CornerRadiusProperty,new CornerRadius(16));frame.SetValue(Border.BackgroundProperty,new TemplateBindingExtension(Control.BackgroundProperty));frame.SetValue(Border.PaddingProperty,new TemplateBindingExtension(Control.PaddingProperty));
+ var presenter=new FrameworkElementFactory(typeof(ContentPresenter));presenter.SetValue(ContentPresenter.ContentProperty,new TemplateBindingExtension(ContentControl.ContentProperty));presenter.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Center);presenter.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);frame.AppendChild(presenter);b.Template=new ControlTemplate(typeof(Button)){VisualTree=frame};
+ b.Margin=new Thickness(2,0,0,0);b.MouseEnter+=delegate{b.Opacity=.72;};b.MouseLeave+=delegate{b.Opacity=1;};
+ b.Click+=delegate{a();};return b;
+ }
+ DockPanel Row(Panel p,UIElement last,params UIElement[] right){
+ var r=new DockPanel{Margin=new Thickness(0,4,0,4)};
+ foreach(var el in right){DockPanel.SetDock(el,Dock.Right);r.Children.Add(el);}
+ r.Children.Add(last);p.Children.Add(r);return r;
+ }
+ void Save(){
+ saveTimer.Stop();
+ try{
+ d.notes=notes.Text;var mon=Screen.FromPoint(new System.Drawing.Point(x+width/2,y+height/2));d.screen=mon.DeviceName;d.x=x-mon.WorkingArea.Left;d.y=y-mon.WorkingArea.Top;
+ File.WriteAllText(file+".tmp",json.Serialize(d));
+ if(File.Exists(file))File.Replace(file+".tmp",file,file+".bak");else File.Move(file+".tmp",file);
+ status.Text="";
+ }catch(Exception){status.Foreground=Brushes.Firebrick;status.Text="Erro ao salvar. Verifique o espaço em disco.";}
+ }
+ void AddJob(){
+ decimal v=0;string s=price.Text.Trim();
+ if(name.Text.Trim()==""){name.Focus();return;}
+ if(s!="" && (!decimal.TryParse(s.Replace('.',','),NumberStyles.AllowDecimalPoint,br,out v)||v>999999999||decimal.Round(v,2)!=v)){status.Text="Use um valor como 80,50";price.Focus();return;}
+ d.jobs.Add(new Job{title=name.Text.Trim(),price=v,daily=daily.IsChecked==true});
+ editor.Visibility=Visibility.Collapsed;name.Clear();price.Clear();daily.IsChecked=false;Save();Render();name.Focus();
+ }
+ bool Done(Job j){return j.daily?j.done==day:!String.IsNullOrEmpty(j.done);}
+ void Item(Panel p,Job j){
+ bool ok=Done(j);
+ var label=new TextBlock{Text=j.title,TextWrapping=TextWrapping.Wrap,Width=218,Foreground=ok?Brushes.Gray:Brushes.Black};
+ if(ok)label.TextDecorations=TextDecorations.Strikethrough;
+ var info=new StackPanel();info.Children.Add(label);
+ string detail=(j.daily?"Diária   ":"")+(j.price>0?j.price.ToString("C",br):"");
+ if(detail!="")info.Children.Add(new TextBlock{Text=detail,Foreground=green,FontSize=12});
+ var c=new CheckBox{Content=info,IsChecked=ok,VerticalContentAlignment=VerticalAlignment.Center};
+ c.Click+=delegate{j.done=ok?"":DateTime.Today.ToString("yyyyMMdd");Save();Render();};
+ var del=Btn("×",delegate{if(MessageBox.Show("Excluir "+j.title+"?","Meu Dia",MessageBoxButton.YesNo)==MessageBoxResult.Yes){d.jobs.Remove(j);Save();Render();}});
+ del.ToolTip="Excluir tarefa";del.Opacity=0;
+ var row=Row(p,c,del);row.Background=Brushes.Transparent;
+ row.MouseEnter+=delegate{del.Opacity=1;};row.MouseLeave+=delegate{del.Opacity=0;};
+ }
+ Expander archive=new Expander();
+ void Render(){
+ day=DateTime.Today.ToString("yyyyMMdd");date.Text=DateTime.Today.ToString("ddd, d MMM",br);
+ list.Children.Clear();decimal total=0;int count=0;
+ foreach(Job j in d.jobs){if(j.done==day)total+=j.price;if(!Done(j)){Item(list,j);count++;}}
+ summary.Text=(count==1?"1 pendente":count+" pendentes")+(total>0?"   ·   "+total.ToString("C",br):"");
+ if(count==0)list.Children.Add(new TextBlock{Text="Tudo em dia",Foreground=green,Margin=new Thickness(0,10,0,10)});
+ if(count<d.jobs.Count){
+ var done=new StackPanel();archive.Header="Concluídas ("+(d.jobs.Count-count)+")";archive.Content=done;
+ foreach(Job j in d.jobs)if(Done(j))Item(done,j);list.Children.Add(archive);}
+ if(SystemParameters.ClientAreaAnimation)list.BeginAnimation(UIElement.OpacityProperty,new DoubleAnimation(.55,1,TimeSpan.FromMilliseconds(150)));
+ }
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr p,IntPtr last,string cls,string text);
+ [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr w,IntPtr z,int x,int y,int cx,int cy,uint flags);
+ [DllImport("user32.dll")] static extern bool GetCursorPos(out Pt pt);
+ [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr w,out RectI r);
+ struct Pt{public int X,Y;}
+ struct RectI{public int L,T,R,B;}
+ IntPtr host;
+ HwndSource source;
+ int x,y,width,height;
+ StackPanel editor=new StackPanel{Visibility=Visibility.Collapsed};
+ static IntPtr Desktop(){
+ foreach(string cls in new[]{"Progman","WorkerW"}){
+ IntPtr w=IntPtr.Zero;
+ while((w=FindWindowEx(IntPtr.Zero,w,cls,null))!=IntPtr.Zero){
+ var v=FindWindowEx(w,IntPtr.Zero,"SHELLDLL_DefView",null);
+ if(v!=IntPtr.Zero && FindWindowEx(v,IntPtr.Zero,"SysListView32",null)!=IntPtr.Zero)return v;
+ }}
+ return IntPtr.Zero;
+ }
+
+ [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr w,ref Pt p);
+ [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
+ static void Log(string msg){try{File.AppendAllText(Path.Combine(Path.GetTempPath(),"MeuDia8.log"),msg+Environment.NewLine);}catch{}}
+ static Screen Target(){
+ Screen other=null;
+ foreach(var m in Screen.AllScreens){
+ if(m.DeviceName.EndsWith(@"\DISPLAY2",StringComparison.OrdinalIgnoreCase))return m;
+ if(!m.Primary && other==null)other=m;
+ }
+ return other??Screen.PrimaryScreen;
+ }
+ [ComImport,Guid("B92B56A9-8B55-4E14-9A89-0199BBB6F93B"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+ interface Wallpaper {
+ void SetWallpaper([MarshalAs(UnmanagedType.LPWStr)]string monitor,[MarshalAs(UnmanagedType.LPWStr)]string path);
+ void GetWallpaper([MarshalAs(UnmanagedType.LPWStr)]string monitor,[MarshalAs(UnmanagedType.LPWStr)]out string path);
+ void GetMonitorDevicePathAt(uint i,[MarshalAs(UnmanagedType.LPWStr)]out string id);
+ void GetMonitorDevicePathCount(out uint n);
+ void GetMonitorRECT([MarshalAs(UnmanagedType.LPWStr)]string id,out RectI rect);
+ void SetBackgroundColor(uint color);
+ void GetBackgroundColor(out uint color);
+ void SetPosition(int position);
+ void GetPosition(out int position);
+ }
+ Border glass;
+ BitmapImage wall;
+ string cached;
+ void Frost(){
+ try{
+ var bounds=Screen.FromPoint(new System.Drawing.Point(x+width/2,y+height/2)).Bounds;
+ string path=null;int mode=4;uint bg=0;
+ var api=(Wallpaper)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("C2CF3110-460E-4FC1-B9D0-8A1C0C9CC4BD")));
+ try{
+ uint count;api.GetMonitorDevicePathCount(out count);
+ api.GetPosition(out mode);api.GetBackgroundColor(out bg);
+ for(uint i=0;i<count;i++){string id;RectI r;api.GetMonitorDevicePathAt(i,out id);api.GetMonitorRECT(id,out r);
+ if(r.L==bounds.Left && r.T==bounds.Top){api.GetWallpaper(id,out path);break;}}
+ if(String.IsNullOrEmpty(path))api.GetWallpaper(null,out path);
+ }finally{Marshal.ReleaseComObject(api);}
+ if(!File.Exists(path))throw new IOException();
+ string key=path+File.GetLastWriteTimeUtc(path).Ticks;
+ if(cached!=key){
+ var img=new BitmapImage();img.BeginInit();img.CacheOption=BitmapCacheOption.OnLoad;img.CreateOptions=BitmapCreateOptions.IgnoreImageCache;img.UriSource=new Uri(path,UriKind.Absolute);img.EndInit();img.Freeze();wall=img;cached=key;}
+ if(mode==5)bounds=System.Windows.Forms.SystemInformation.VirtualScreen;
+ double w=wall.PixelWidth,h=wall.PixelHeight;
+ if(mode==2){w=bounds.Width;h=bounds.Height;}
+ if(mode>=3){double f=mode==3?Math.Min(bounds.Width/w,bounds.Height/h):Math.Max(bounds.Width/w,bounds.Height/h);w*=f;h*=f;}
+ double l=bounds.Left+(bounds.Width-w)/2-x,t=bounds.Top+(bounds.Height-h)/2-y;
+ var v=new DrawingVisual();
+ using(var dc=v.RenderOpen()){
+ dc.DrawRectangle(new SolidColorBrush(Color.FromRgb((byte)bg,(byte)(bg>>8),(byte)(bg>>16))),null,new Rect(0,0,width,height));
+ if(mode==1){
+ var tile=new ImageBrush(wall){TileMode=TileMode.Tile,ViewportUnits=BrushMappingMode.Absolute,Viewport=new Rect(bounds.Left-x,bounds.Top-y,w,h)};
+ dc.DrawRectangle(tile,null,new Rect(0,0,width,height));
+ }else dc.DrawImage(wall,new Rect(l,t,w,h));
+ }
+ var small=new RenderTargetBitmap((width+3)/4,(height+3)/4,24,24,PixelFormats.Pbgra32);small.Render(v);small.Freeze();
+ var layer=new System.Windows.Controls.Image{Source=small,Stretch=Stretch.Fill,Effect=new System.Windows.Media.Effects.BlurEffect{Radius=5}};
+ var size=new Size(small.PixelWidth,small.PixelHeight);layer.Measure(size);layer.Arrange(new Rect(new Point(0,0),size));layer.UpdateLayout();
+ var result=new RenderTargetBitmap(small.PixelWidth,small.PixelHeight,96,96,PixelFormats.Pbgra32);result.Render(layer);result.Freeze();
+ glass.Background=new ImageBrush(result){Stretch=Stretch.Fill,AlignmentY=AlignmentY.Top,ViewportUnits=BrushMappingMode.Absolute,Viewport=new Rect(0,0,352,500)};
+ }catch(Exception ex){glass.Background=new SolidColorBrush(Color.FromArgb(175,196,215,240));Log("Fundo translúcido: "+ex.GetType().Name);}
+ }
+ void Locate(bool restore){
+ var m=Target();var r=m.WorkingArea;
+ bool saved=restore && d.screen==m.DeviceName;
+ int left=r.Left+(saved?(int)d.x:28),top=r.Top+(saved?(int)d.y:28);
+ Move(Math.Max(r.Left,Math.Min(left,r.Right-width)),Math.Max(r.Top,Math.Min(top,r.Bottom-height)));
+ Frost(); Log("Monitor "+m.DeviceName+" area "+r+" painel "+x+","+y+" visivel="+IsWindowVisible(source.Handle));
+ if(!IsWindowVisible(source.Handle))throw new Exception("O Windows ocultou o painel. Verifique se os ícones da área de trabalho estão visíveis.");
+ }
+ void Move(int left,int top){
+ var p=new Pt{X=left,Y=top};RectI r;
+ if(!ScreenToClient(host,ref p)||!GetClientRect(host,out r))throw new Exception("Área de trabalho indisponível.");
+ if(p.X+width<=0||p.Y+height<=0||p.X>=r.R||p.Y>=r.B)throw new Exception("Monitor fora da área do Explorer.");
+ x=left;y=top;
+ if(!SetWindowPos(source.Handle,IntPtr.Zero,p.X,p.Y,width,height,0x50))throw new Exception("Falha ao posicionar o painel.");
+ }
+ System.Windows.Forms.NotifyIcon tray;
+ static string current=System.Reflection.Assembly.GetExecutingAssembly().Location;
+ void Link(Environment.SpecialFolder folder,string name){
+ string link=Path.Combine(Environment.GetFolderPath(folder),name+".lnk");
+ dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+ dynamic shortcut=shell.CreateShortcut(link);
+ shortcut.TargetPath=current;shortcut.Arguments="";shortcut.WorkingDirectory=Path.GetDirectoryName(current);
+ shortcut.WindowStyle=1;shortcut.Save();
+ }
+ void Startup(){
+ try{Link(Environment.SpecialFolder.Startup,"Meu Dia Portatil");status.Foreground=green;status.Text="Início automático ativado.";}
+ catch{status.Text="Não foi possível criar o atalho de início.";}
+ }
+ void RestartWith(string exe){
+ if(name.Text.Length>0||price.Text.Length>0){MessageBox.Show("Termine ou limpe a nova tarefa antes de reiniciar.");return;}
+ Save();if(status.Text!="")return;
+ if(exe!=current)File.Copy(file,file+".antes-de-atualizar",true);
+ System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe,"--aguardar "+System.Diagnostics.Process.GetCurrentProcess().Id){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(exe)});
+ Application.Current.Shutdown();
+ }
+ void UpdateLocal(){
+ try{
+ var picker=new Microsoft.Win32.OpenFileDialog{Title="Escolha a atualização do Meu Dia",Filter="Atualização do Meu Dia (*.cs)|*.cs",CheckFileExists=true};
+ if(picker.ShowDialog()!=true)return;
+ if(new FileInfo(picker.FileName).Length>2000000)throw new Exception("Arquivo muito grande.");
+ string code=File.ReadAllText(picker.FileName);
+ if(!code.Contains("// MeuDia-Update-v1")||!code.Contains("--aguardar"))throw new Exception("Arquivo incompatível com o Meu Dia.");
+ if(MessageBox.Show("Este arquivo contém código executável sem assinatura. Continue somente se confiar na origem.\n"+picker.FileName+"\nAtualizar e reabrir?", "Meu Dia",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+ InstallUpdate(code);
+ }catch(Exception ex){Log(ex.ToString());MessageBox.Show(ex.Message,"Meu Dia");}
+ }
+ const int ReleaseNumber=8;
+ DispatcherTimer updates=new DispatcherTimer();
+ bool checking;
+ static dynamic Github(string route){
+ System.Net.ServicePointManager.SecurityProtocol=(System.Net.SecurityProtocolType)3072;
+ var req=(System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://api.github.com/repos/guilhermeaqw/MeuDia"+route);
+ req.UserAgent="MeuDia/"+ReleaseNumber;req.AllowAutoRedirect=false;req.Timeout=15000;req.ReadWriteTimeout=15000;
+ using(var res=(System.Net.HttpWebResponse)req.GetResponse())
+ using(var input=res.GetResponseStream())
+ using(var output=new MemoryStream()){
+ if((int)res.StatusCode!=200)throw new IOException("GitHub indisponível.");
+ byte[] buf=new byte[8192];int n;
+ while((n=input.Read(buf,0,buf.Length))>0){if(output.Length+n>1500000)throw new IOException("Resposta grande demais.");output.Write(buf,0,n);}
+ return new JavaScriptSerializer().DeserializeObject(System.Text.Encoding.UTF8.GetString(output.ToArray()));
+ }}
+ static string FetchUpdate(){
+ dynamic repo=Github("");
+ if(Convert.ToInt64(repo["id"])!=1515145438L||Convert.ToInt64(repo["owner"]["id"])!=75343039L)throw new IOException("Conta inesperada.");
+ object[] commits=(object[])Github("/commits?sha=main&path=MeuDia.cs&per_page=1");
+ if(commits.Length==0)throw new IOException("Ainda não há publicação do MeuDia.cs.");
+ dynamic head=commits[0];
+ string sha=(string)head["sha"];
+ if(!System.Text.RegularExpressions.Regex.IsMatch(sha,@"\A[a-f0-9]{40}\z")||
+ !(bool)head["commit"]["verification"]["verified"]||head["author"]==null||
+ Convert.ToInt64(head["author"]["id"])!=75343039L||head["committer"]==null||
+ (string)head["committer"]["login"]!="web-flow")throw new IOException("Use um commit verificado pelo editor web do GitHub na conta guilhermeaqw.");
+ dynamic data=Github("/contents/MeuDia.cs?ref="+sha);
+ if((string)data["type"]!="file"||(string)data["encoding"]!="base64")throw new IOException("Arquivo inválido.");
+ string code=System.Text.Encoding.UTF8.GetString(Convert.FromBase64String((string)data["content"])).TrimStart((char)65279);
+ var match=System.Text.RegularExpressions.Regex.Match(code,@"(?m)^[ \t]*const int ReleaseNumber=([0-9]+);");
+ if(!match.Success||!code.Contains("// MeuDia-Update-v1")||!code.Contains("--aguardar"))throw new IOException("Formato incompatível.");
+ return int.Parse(match.Groups[1].Value)>ReleaseNumber?code:null;
+ }
+ void CheckUpdates(bool manual){
+ if(checking){if(manual)MessageBox.Show("Verificação em andamento.");return;}
+ checking=true;
+ var ui=Application.Current.Dispatcher;
+ System.Threading.ThreadPool.QueueUserWorkItem(delegate(object ignored){
+ string payload=null,error=null;
+ try{payload=FetchUpdate();}catch(Exception ex){error=ex.Message;Log(ex.ToString());}
+ ui.BeginInvoke(new Action(delegate{
+ try{
+ if(!manual&&!updates.IsEnabled)return;
+ if(error!=null||payload==null){if(manual)MessageBox.Show(error??"Você está na versão mais recente.","Meu Dia");return;}
+ if(name.Text.Length>0||price.Text.Length>0||saveTimer.IsEnabled||notes.IsKeyboardFocusWithin){
+ if(manual)MessageBox.Show("Conclua a edição e clique fora das notas para atualizar.");return;}
+ InstallUpdate(payload);
+ }catch(Exception ex){Log(ex.ToString());if(manual)MessageBox.Show(ex.Message);}
+ finally{checking=false;}
+ }));
+ });
+ }
+ void InstallUpdate(string code){
+ string dir=Path.Combine(Path.GetDirectoryName(file),"versoes",Guid.NewGuid().ToString("N"));
+ Directory.CreateDirectory(dir);
+ File.WriteAllText(Path.Combine(dir,"MeuDia.cs"),code);
+ File.Copy(Path.Combine(Path.GetDirectoryName(current),"app.manifest"),Path.Combine(dir,"app.manifest"));
+ string fw=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"Microsoft.NET","Framework","v4.0.30319");
+ var info=new System.Diagnostics.ProcessStartInfo(Path.Combine(fw,"csc.exe"),"/win32manifest:app.manifest /nologo /target:winexe /optimize+ /codepage:65001 /lib:\"" + Path.Combine(fw,"WPF") + "\" /r:System.Windows.Forms.dll,System.Drawing.dll,Microsoft.CSharp.dll,PresentationCore.dll,PresentationFramework.dll,WindowsBase.dll,System.Xaml.dll,System.Web.Extensions.dll /out:MeuDia.exe MeuDia.cs");
+ info.WorkingDirectory=dir;info.UseShellExecute=false;info.CreateNoWindow=true;info.RedirectStandardOutput=true;
+ using(var p=System.Diagnostics.Process.Start(info)){
+ string output=p.StandardOutput.ReadToEnd();p.WaitForExit();
+ if(p.ExitCode!=0){Log(output);throw new Exception("Falha na compilação. A versão atual permanece aberta. "+output);}
+ }
+ RestartWith(Path.Combine(dir,"MeuDia.exe"));
+ }
+ Dia(){
+ for(int i=0;i<20 && host==IntPtr.Zero;i++){host=Desktop();if(host==IntPtr.Zero)System.Threading.Thread.Sleep(500);}
+ if(host==IntPtr.Zero)throw new Exception("Área de trabalho indisponível. Tente novamente após o Windows iniciar.");
+ Directory.CreateDirectory(Path.GetDirectoryName(file));
+ if(File.Exists(file))d=json.Deserialize<Data>(File.ReadAllText(file));
+ double scale;
+ using(var g=System.Drawing.Graphics.FromHwnd(IntPtr.Zero))scale=g.DpiX/96.0;
+ width=(int)Math.Ceiling(352*scale);height=(int)Math.Ceiling(500*scale);
+ 
+ var card=new Border{VerticalAlignment=VerticalAlignment.Top,Child=root,CornerRadius=new CornerRadius(30),BorderThickness=new Thickness(1.5),BorderBrush=Brushes.White,Padding=new Thickness(20,16,20,18),Background=new LinearGradientBrush(Color.FromArgb(179,248,252,255),Color.FromArgb(135,210,230,255),55)};
+ System.Windows.Documents.TextElement.SetFontSize(card,14);System.Windows.Documents.TextElement.SetFontFamily(card,new FontFamily("Segoe UI"));
+ var title=new TextBlock{Text="Hoje",FontSize=29,FontWeight=FontWeights.SemiBold,Foreground=green,Cursor=System.Windows.Input.Cursors.SizeAll};
+ Pt start=new Pt();int ox=0,oy=0;
+ title.MouseLeftButtonDown+=delegate{GetCursorPos(out start);ox=x;oy=y;title.CaptureMouse();};
+ title.MouseMove+=delegate{if(title.IsMouseCaptured){Pt pt;GetCursorPos(out pt);Move(ox+pt.X-start.X,oy+pt.Y-start.Y);}};
+ title.MouseLeftButtonUp+=delegate{title.ReleaseMouseCapture();Frost();Save();};
+ var menu=new ContextMenu();
+ var update=new MenuItem{Header="Atualizar e reabrir…"};update.Click+=delegate{UpdateLocal();};menu.Items.Add(update);
+ var restart=new MenuItem{Header="Reabrir"};restart.Click+=delegate{RestartWith(current);};menu.Items.Add(restart);
+ var auto=new MenuItem{Header="Iniciar com o Windows"};auto.Click+=delegate{Startup();};menu.Items.Add(auto);
+ var quit=new MenuItem{Header="Fechar Meu Dia"};quit.Click+=delegate{Save();if(status.Text=="")Application.Current.Shutdown();};menu.Items.Add(quit);
+ var more=Btn("•••",delegate{menu.IsOpen=true;});menu.PlacementTarget=more;more.Height=32;more.ToolTip="Opções";
+ var add=Btn("＋",delegate{editor.Visibility=editor.IsVisible?Visibility.Collapsed:Visibility.Visible;if(editor.IsVisible)name.Focus();});add.Width=32;add.Height=32;add.Background=green;add.Foreground=Brushes.White;add.ToolTip="Nova tarefa";
+ date.Margin=new Thickness(0,9,8,0);
+ Row(root,title,more,add,date);
+ root.Children.Add(body);root.Children.Add(status);
+ summary.Margin=new Thickness(0,0,0,10);summary.Foreground=green;body.Children.Add(summary);body.Children.Add(editor);
+ foreach(var t in new[]{name,price,notes}){t.Padding=new Thickness(6);t.BorderThickness=new Thickness(0);t.Background=new SolidColorBrush(Color.FromArgb(104,255,255,255));}
+ editor.Children.Add(name);
+ price.Width=76;price.MaxLength=12;name.MaxLength=180;
+ Row(editor,daily,Btn("+ Adicionar",AddJob,true),price,new TextBlock{Text="R$ ",VerticalAlignment=VerticalAlignment.Center});
+ foreach(var t in new[]{name,price})t.KeyDown+=(o,e)=>{if(e.Key==System.Windows.Input.Key.Enter)AddJob();};
+ body.Children.Add(new ScrollViewer{Content=list,MaxHeight=148,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
+ body.Children.Add(new TextBlock{Text="Notas",Foreground=green,Margin=new Thickness(0,12,0,5)});
+ notes.Height=68;notes.AcceptsReturn=true;notes.TextWrapping=TextWrapping.Wrap;notes.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;notes.Text=d.notes;notes.Background=Brushes.Transparent;body.Children.Add(new Border{CornerRadius=new CornerRadius(15),Padding=new Thickness(5,2,5,2),Background=new SolidColorBrush(Color.FromArgb(115,255,255,255)),Child=notes});
+ saveTimer.Interval=TimeSpan.FromMilliseconds(450);saveTimer.Tick+=delegate{Save();};
+ notes.TextChanged+=delegate{saveTimer.Stop();saveTimer.Start();};
+ clock.Interval=TimeSpan.FromMinutes(1);clock.Tick+=delegate{if(day!=DateTime.Today.ToString("yyyyMMdd"))Render();};clock.Start();
+
+ Render();
+ var parameters=new HwndSourceParameters("Meu Dia",width,height);
+ parameters.ParentWindow=host;parameters.WindowStyle=0x42000000;
+ parameters.UsesPerPixelTransparency=true;
+ source=new HwndSource(parameters);
+ source.CompositionTarget.BackgroundColor=Colors.Transparent;glass=new Border{Child=card,CornerRadius=new CornerRadius(30),VerticalAlignment=VerticalAlignment.Top};source.RootVisual=glass;
+ source.Disposed+=delegate{Application.Current.Shutdown();};
+ Application.Current.SessionEnding+=delegate{Save();};
+ Locate(true);
+ tray=new System.Windows.Forms.NotifyIcon{Icon=System.Drawing.SystemIcons.Application,Text="Meu Dia 8",Visible=true};
+ var options=new System.Windows.Forms.ContextMenu();
+ updates.Interval=TimeSpan.FromMinutes(5);
+ updates.Tick+=delegate{CheckUpdates(false);};
+ string disabled=Path.Combine(Path.GetDirectoryName(file),"github.disabled");
+ var toggle=new System.Windows.Forms.MenuItem("Atualizações automáticas pelo GitHub");
+ toggle.Checked=!File.Exists(disabled);
+ if(toggle.Checked){updates.Start();CheckUpdates(false);}
+ toggle.Click+=delegate{
+ try{
+ if(updates.IsEnabled){File.WriteAllText(disabled,"1");updates.Stop();}
+ else{File.Delete(disabled);updates.Start();CheckUpdates(false);}
+ toggle.Checked=updates.IsEnabled;
+ }catch(Exception ex){MessageBox.Show(ex.Message);}
+ };
+ options.MenuItems.Add(toggle);
+ options.MenuItems.Add("Verificar agora",delegate{CheckUpdates(true);});
+ options.MenuItems.Add("Atualizar e reabrir…",delegate{UpdateLocal();});
+ options.MenuItems.Add("Reposicionar no monitor 2",delegate{Locate(false);});
+ options.MenuItems.Add("Fechar Meu Dia",delegate{Save();if(status.Text=="")Application.Current.Shutdown();});
+ tray.ContextMenu=options;
+ tray.DoubleClick+=delegate{Locate(false);};
+ Application.Current.Exit+=delegate{tray.Dispose();};
+ try{Link(Environment.SpecialFolder.DesktopDirectory,"Meu Dia");}catch(Exception ex){Log(ex.Message);status.Text="Não foi possível criar o atalho na área de trabalho.";}
+ try{Link(Environment.SpecialFolder.Startup,"Meu Dia Portatil");}catch(Exception ex){Log(ex.Message);status.Text="Falha ao configurar o início automático.";}
+ 
+ }
+ static Dia instance;
+ [STAThread] static void Main(string[] args){
+ int pid;
+ if(args.Length==2 && args[0]=="--aguardar" && int.TryParse(args[1],out pid)){
+ try{using(var old=System.Diagnostics.Process.GetProcessById(pid)){if(!old.WaitForExit(15000)){MessageBox.Show("O Meu Dia anterior continua aberto.");return;}}}catch(ArgumentException){}
+ }
+ bool first;using(var gate=new System.Threading.Mutex(true,"Local\\MeuDiaWidget",out first)){
+ if(!first){MessageBox.Show("Já existe uma versão aberta. Feche MeuDia.exe no Gerenciador de Tarefas e tente novamente.");return;}
+ try{
+ var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
+ app.DispatcherUnhandledException+=(o,e)=>{Log(e.Exception.ToString());MessageBox.Show(e.Exception.Message,"Meu Dia 8");e.Handled=true;app.Shutdown();};instance=new Dia();app.Run();
+ }catch(Exception e){Log(e.ToString());MessageBox.Show(e.Message,"Meu Dia");}
+ }}
+}
