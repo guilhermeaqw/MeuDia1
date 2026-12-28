@@ -114,7 +114,7 @@ class Dia {
 
  [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr w,ref Pt p);
  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
- static void Log(string msg){try{File.AppendAllText(Path.Combine(Path.GetTempPath(),"MeuDia10.log"),msg+Environment.NewLine);}catch{}}
+ static void Log(string msg){try{File.AppendAllText(Path.Combine(Path.GetTempPath(),"MeuDia12.log"),msg+Environment.NewLine);}catch{}}
  static Screen Target(){
  Screen other=null;
  foreach(var m in Screen.AllScreens){
@@ -220,7 +220,7 @@ class Dia {
  InstallUpdate(code);
  }catch(Exception ex){Log(ex.ToString());MessageBox.Show(ex.Message,"Meu Dia");}
  }
- const int ReleaseNumber=10;
+ const int ReleaseNumber=12;
  DispatcherTimer updates=new DispatcherTimer();
  bool checking;
  static dynamic Github(string route){
@@ -235,6 +235,18 @@ class Dia {
  while((n=input.Read(buf,0,buf.Length))>0){if(output.Length+n>1500000)throw new IOException("Resposta grande demais.");output.Write(buf,0,n);}
  return new JavaScriptSerializer().DeserializeObject(System.Text.Encoding.UTF8.GetString(output.ToArray()));
  }}
+ static void VerifyPackage(string code){
+ const string marker="// MeuDia-Signature: ";
+ int split=code.LastIndexOf("\n"+marker,StringComparison.Ordinal);
+ if(split<0)throw new IOException("Atualização sem assinatura.");
+ byte[] signature=Convert.FromBase64String(code.Substring(split+1+marker.Length).Trim());
+ byte[] bytes=System.Text.Encoding.UTF8.GetBytes(code.Substring(0,split+1));
+ using(var key=new System.Security.Cryptography.RSACryptoServiceProvider(3072,new System.Security.Cryptography.CspParameters(24))){
+ key.PersistKeyInCsp=false;
+ key.FromXmlString("<RSAKeyValue><Modulus>2akORxcS9KzTWTqfGAkSrqtnqTjXzwa/9CXlNsE7W6o/wFU1G+Fb/JfvB5NgeUGhWjL13DXR19km+XlAz48uKg50566k8RocHhvt2vPlmy7GwTXuGokF0KykwRXvK80uD+fFvsBRfcbQ/TAFTm9ZmM8lrVfvPuPdoqyrRLEVoUDIsqIxukgjnxZzwkBE+NybnNn+CM2BKQdKjDYNnCdFB9zFn92YsibVJqmzSNITyKmG3duHPFPI9WPY6XoMEtU8/kdDduMIrT+ZIEtbvIvcO7c2UAn5NCn1dNh519ovEN2/qfwGZOBJuNuB+5U/BrhAV5LaWOfTqOmmLszuxEzL0k22wueKUk9qdho2mqqiUOyGtbn0VSuuLmoDRkAUz2I4nejjw4mDAOmaabhuuPCRFMypYlzpdMRPSYDnHOFcQ0mHEMoj4RfoEpOa91QaMA1Ghd+vxOwFwJYjJkUNxeMBf1SzRVbvxs1GwKhBtWhRsl4TlXmZoLEqUNkN7fJFLTmd</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>");
+ if(!key.VerifyData(bytes,"SHA256",signature))throw new IOException("Assinatura inválida.");
+ }
+ }
  static string FetchUpdate(){
  dynamic repo=Github("");
  if(Convert.ToInt64(repo["id"])!=1515157677L||Convert.ToInt64(repo["owner"]["id"])!=75343039L)throw new IOException("Conta inesperada.");
@@ -242,16 +254,16 @@ class Dia {
  if(commits.Length==0)throw new IOException("Ainda não há publicação do MeuDia.cs.");
  dynamic head=commits[0];
  string sha=(string)head["sha"];
- if(!System.Text.RegularExpressions.Regex.IsMatch(sha,@"\A[a-f0-9]{40}\z")||
- !(bool)head["commit"]["verification"]["verified"]||head["author"]==null||
- Convert.ToInt64(head["author"]["id"])!=75343039L||head["committer"]==null||
- (string)head["committer"]["login"]!="web-flow")throw new IOException("Use um commit verificado pelo editor web do GitHub na conta guilhermeaqw.");
+ if(!System.Text.RegularExpressions.Regex.IsMatch(sha,@"\A[a-f0-9]{40}\z"))throw new IOException("Referência inválida.");
  dynamic data=Github("/contents/MeuDia.cs?ref="+sha);
  if((string)data["type"]!="file"||(string)data["encoding"]!="base64")throw new IOException("Arquivo inválido.");
  string code=System.Text.Encoding.UTF8.GetString(Convert.FromBase64String((string)data["content"])).TrimStart((char)65279);
+ VerifyPackage(code);
  var match=System.Text.RegularExpressions.Regex.Match(code,@"(?m)^[ \t]*const int ReleaseNumber=([0-9]+);");
  if(!match.Success||!code.Contains("// MeuDia-Update-v1")||!code.Contains("--aguardar"))throw new IOException("Formato incompatível.");
- return int.Parse(match.Groups[1].Value)>ReleaseNumber?code:null;
+ int available=int.Parse(match.Groups[1].Value);
+ Log("Assinatura válida. Instalada="+ReleaseNumber+" publicada="+available);
+ return available>ReleaseNumber?code:null;
  }
  void CheckUpdates(bool manual){
  if(checking){if(manual)MessageBox.Show("Verificação em andamento.");return;}
@@ -335,7 +347,7 @@ class Dia {
  source.Disposed+=delegate{Application.Current.Shutdown();};
  Application.Current.SessionEnding+=delegate{Save();};
  Locate(true);
- tray=new System.Windows.Forms.NotifyIcon{Icon=System.Drawing.SystemIcons.Application,Text="Meu Dia 10",Visible=true};
+ tray=new System.Windows.Forms.NotifyIcon{Icon=System.Drawing.SystemIcons.Application,Text="Meu Dia 12",Visible=true};
  var options=new System.Windows.Forms.ContextMenu();
  updates.Interval=TimeSpan.FromMinutes(5);
  updates.Tick+=delegate{CheckUpdates(false);};
@@ -372,7 +384,8 @@ class Dia {
  if(!first){MessageBox.Show("Já existe uma versão aberta. Feche MeuDia.exe no Gerenciador de Tarefas e tente novamente.");return;}
  try{
  var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
- app.DispatcherUnhandledException+=(o,e)=>{Log(e.Exception.ToString());MessageBox.Show(e.Exception.Message,"Meu Dia 10");e.Handled=true;app.Shutdown();};instance=new Dia();app.Run();
+ app.DispatcherUnhandledException+=(o,e)=>{Log(e.Exception.ToString());MessageBox.Show(e.Exception.Message,"Meu Dia 12");e.Handled=true;app.Shutdown();};instance=new Dia();app.Run();
  }catch(Exception e){Log(e.ToString());MessageBox.Show(e.Message,"Meu Dia");}
  }}
 }
+// MeuDia-Signature: bIWojFFC50VnVKjJ1OgAlb9pd1J/C6OTzgPf4cJdwt18++p5m45i1z0lCxvW8eCYa8TwXwooZscfe6nw3/MjPIvf6EZ9HzH1r7qFidrh1nbO04xQq2zTbrGucXYap+eMwy3koGvUC2YYWM8NPyeo9sPyXNHpKAcXseNLoyjM3GHodAacmqemsRW/Y6RIfWN6k7WQpwyrdi2aTw2dc67syjRmm1YbJvV+E5tUH4VHID3gsk7N5UDnwA0e0lUgfY9EofSSLSBrPOtx4gxniDUjj8UpcjQTcihjgcBndp7/vNcmvIgRB0Z83Po3aZ67g5B5PX6jtlkir2/FjiEfB6C1gTmUkT83L+7oGkPGGaofBR0Ew2kY5VCJN1krn/+VtsuT1aWoddVvsHtAgxCv8wHJUTGzA6Bj+MIORaqYJC1QD2/eGS8d0QD5mBCgiQfwsKNcAIG4wQ5IFvK6tYdWlb9sg8jfZ5Qc4VagmL/RrUllFjXJVDhXhbmQwM5PX9HGTXb5
