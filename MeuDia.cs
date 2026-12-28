@@ -297,7 +297,7 @@ class Dia {
  Grid progress=new Grid{Height=13,Margin=new Thickness(0,4,0,12)};
  ScrollViewer board=new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
  Job editing;
- string renaming,expanding;
+ string renaming;
  int tab;
   double dpi=1;
  const double DefaultWidth=388,DefaultHeight=446;
@@ -576,6 +576,39 @@ class Dia {
  fraction=value;progress.ToolTip=percent.Text+" concluído";
  fill.BeginAnimation(FrameworkElement.WidthProperty,Ease(progress.ActualWidth*fraction,430));
  }
+ // Animate the body alone so the header remains clickable, including mid-transition.
+ static void FoldMotion(StackPanel body,bool collapse,Action populate){
+ var transition=new object();body.Tag=transition;
+ double from=body.Visibility==Visibility.Collapsed?0:double.IsNaN(body.Height)?body.ActualHeight:body.Height;
+ double alpha=body.Visibility==Visibility.Collapsed?0:body.Opacity;
+ body.BeginAnimation(FrameworkElement.HeightProperty,null);
+ body.BeginAnimation(UIElement.OpacityProperty,null);
+ body.Height=double.NaN;
+ body.Visibility=Visibility.Visible;
+ if(!collapse&&body.Children.Count==0)populate();
+ body.ClipToBounds=true;
+ Action finish=delegate{
+ body.ClipToBounds=false;
+ body.Visibility=collapse?Visibility.Collapsed:Visibility.Visible;
+ if(collapse)body.Children.Clear();
+ body.Height=double.NaN;
+ };
+ if(!SystemParameters.ClientAreaAnimation){finish();return;}
+ body.Measure(new Size(Math.Max(1,((FrameworkElement)body.Parent).ActualWidth),double.PositiveInfinity));
+ double to=collapse?0:body.DesiredSize.Height;
+ if(Math.Abs(to-from)<.5){finish();return;}
+ var size=Ease(to,collapse?195:280);size.From=from;
+ var fade=Ease(collapse?0:1,collapse?175:235);fade.From=alpha;
+ // A previous completion may already be queued when the user reverses direction.
+ size.Completed+=delegate{
+ if(body.Tag!=transition)return;
+ body.BeginAnimation(FrameworkElement.HeightProperty,null);
+ body.BeginAnimation(UIElement.OpacityProperty,null);
+ finish();
+ };
+ body.BeginAnimation(UIElement.OpacityProperty,fade);
+ body.BeginAnimation(FrameworkElement.HeightProperty,size);
+ }
  void Render(){
  day=DateTime.Today.ToString("yyyyMMdd");date.Text=DateTime.Today.ToString("ddd, d MMM",br);
  list.Children.Clear();tabs.Children.Clear();progress.ColumnDefinitions.Clear();
@@ -606,63 +639,63 @@ class Dia {
  var panel=new StackPanel();var tile=Tile(panel,Ink("#50191C23"),15,0);tile.BorderBrush=Ink("#19FFFFFF");tile.BorderThickness=new Thickness(1);tile.Padding=new Thickness(9,5,8,5);tile.Margin=new Thickness(0,0,4,10);list.Children.Add(tile);
  string label=group==""?"Sem projeto":group;
  tile.Tag=group;
- bool closed=folded.Contains(group)&&q=="";
+ bool closed=q==""&&folded.Contains(group);
  var header=new DockPanel();panel.Children.Add(header);
  var plus=Icon("\uE710","Nova tarefa para "+label,delegate{OpenEditor(null,group,false);});plus.Foreground=purple;plus.Background=Brushes.Transparent;
  var rename=Icon("\uE70F","Editar projeto",delegate{OpenEditor(null,group,true);});rename.FontSize=12;rename.Opacity=0;header.MouseEnter+=delegate{rename.BeginAnimation(UIElement.OpacityProperty,Ease(1,170));};header.MouseLeave+=delegate{if(!rename.IsKeyboardFocusWithin)rename.BeginAnimation(UIElement.OpacityProperty,Ease(0,180));};rename.GotKeyboardFocus+=delegate{rename.BeginAnimation(UIElement.OpacityProperty,Ease(1,120));};
  if(group=="")rename.Visibility=Visibility.Collapsed;
  decimal amount=0;foreach(Job entry in jobs)amount+=entry.price;var badge=Label((amount>0?Cash(amount)+"    ":"")+jobs.FindAll(Done).Count+"/"+jobs.Count,12,muted);badge.Margin=new Thickness(3,0,6,0);badge.ToolTip="Soma das tarefas exibidas · concluídas / total";
  foreach(FrameworkElement el in new FrameworkElement[]{plus,badge,rename}){DockPanel.SetDock(el,Dock.Right);header.Children.Add(el);}
-  var main=Btn("",delegate{
- if(closed){expanding=group;folded.Remove(group);Render();return;}
- if(search.Text!=""){folded.Add(group);search.Clear();Render();return;}
- if(!SystemParameters.ClientAreaAnimation||panel.ActualHeight<=header.ActualHeight){folded.Add(group);Render();return;}
- panel.ClipToBounds=true;
- var shrink=Ease(header.ActualHeight,165);shrink.From=panel.ActualHeight;
- shrink.Completed+=delegate{if(list.Children.Contains(tile)){folded.Add(group);Render();}};
- panel.BeginAnimation(FrameworkElement.MaxHeightProperty,shrink);
+ var contents=new StackPanel();panel.Children.Add(contents);
+ Action populate=null;
+ var arrow=Label(closed?"\uE76C":"\uE70D",10,muted);
+ var main=Btn("",delegate{
+ closed=!closed;
+ if(q==""){if(closed)folded.Add(group);else folded.Remove(group);}
+ arrow.Text=closed?"\uE76C":"\uE70D";
+ FoldMotion(contents,closed,populate);
  });
  main.HorizontalContentAlignment=HorizontalAlignment.Stretch;main.Padding=new Thickness(0);main.Background=Brushes.Transparent;main.ToolTip=label;
  var h=new DockPanel();
 
- var arrow=Label(closed?"\uE76C":"\uE70D",10,muted);arrow.FontFamily=new FontFamily("Segoe MDL2 Assets");arrow.Margin=new Thickness(7,0,5,0);DockPanel.SetDock(arrow,Dock.Left);h.Children.Add(arrow);h.Children.Add(Label(label,15,color,true));main.Content=h;header.Children.Add(main);
- if(closed)continue; if(expanding==group){
- expanding=null;panel.ClipToBounds=true;
- panel.Loaded+=delegate{
- if(!SystemParameters.ClientAreaAnimation)return;
- panel.Measure(new Size(Math.Max(panel.ActualWidth,1),double.PositiveInfinity));
- var grow=Ease(panel.DesiredSize.Height,225);grow.From=header.ActualHeight;grow.FillBehavior=FillBehavior.Stop;
- panel.BeginAnimation(FrameworkElement.MaxHeightProperty,grow);
- };
- }
- panel.Children.Add(new Border{Height=1,Background=Ink("#20FFFFFF"),Margin=new Thickness(0,8,0,2)});
+ arrow.FontFamily=new FontFamily("Segoe MDL2 Assets");arrow.Margin=new Thickness(7,0,5,0);DockPanel.SetDock(arrow,Dock.Left);h.Children.Add(arrow);h.Children.Add(Label(label,15,color,true));main.Content=h;header.Children.Add(main);
+ populate=delegate{
+ contents.Children.Add(new Border{Height=1,Background=Ink("#20FFFFFF"),Margin=new Thickness(0,8,0,2)});
  var sections=new List<string>();
   var bySection=new Dictionary<string,List<Job>>(StringComparer.OrdinalIgnoreCase);
  foreach(Job j in jobs){string key=j.subcategory??"";List<Job> items;if(!bySection.TryGetValue(key,out items)){sections.Add(key);bySection[key]=items=new List<Job>();}items.Add(j);}
  sections.Sort(StringComparer.CurrentCultureIgnoreCase);
  foreach(string section in sections){
  string sectionId=SectionKey(group,section);
- bool shut=q==""&&selectedSub==null&&hiddenSections.Contains(sectionId);
+ bool shut=q==""&&hiddenSections.Contains(sectionId);
+ var rows=new StackPanel();
+ var subset=bySection[section];
+ Action buildRows=delegate{foreach(Job job in subset)Item(rows,job);};
  if(section!=""||sections.Count>1){
- var strip=new DockPanel{Margin=new Thickness(5,4,0,0)};panel.Children.Add(strip);
+ var strip=new DockPanel{Margin=new Thickness(5,4,0,0)};contents.Children.Add(strip);
  if(section!=""){
  var quick=Icon("\uE710","Nova tarefa em "+section,delegate{OpenEditor(null,group,false,section);});quick.FontSize=12;
  DockPanel.SetDock(quick,Dock.Right);strip.Children.Add(quick);
  }
- var subset=bySection[section];
  var small=Label(subset.FindAll(Done).Count+"/"+subset.Count,11,muted);
  small.Margin=new Thickness(5,0,8,0);DockPanel.SetDock(small,Dock.Right);strip.Children.Add(small);
  var title=section==""?"Sem subprojeto":section;
- var toggle=Btn("",delegate{if(shut)hiddenSections.Remove(sectionId);else hiddenSections.Add(sectionId);if(selectedSub!=null)selectedSub=null;if(q!="")search.Clear();Render();});
+ var caption=Label((shut?"▸   ":"▾   ")+title,13,muted,true);
+ var toggle=Btn("",delegate{
+ shut=!shut;
+ if(q==""){if(shut)hiddenSections.Add(sectionId);else hiddenSections.Remove(sectionId);}
+ caption.Text=(shut?"▸   ":"▾   ")+title;
+ FoldMotion(rows,shut,buildRows);
+ });
  toggle.ToolTip=title;toggle.Background=Brushes.Transparent;toggle.HorizontalContentAlignment=HorizontalAlignment.Stretch;toggle.Padding=new Thickness(3,3,0,3);
- toggle.Content=Label((shut?"▸   ":"▾   ")+title,13,muted,true);strip.Children.Add(toggle);}
- if(shut)continue;
-
-
-
- foreach(Job j in bySection[section])Item(panel,j);
+ toggle.Content=caption;strip.Children.Add(toggle);}
+ else shut=false;
+ contents.Children.Add(rows);
+ if(shut)rows.Visibility=Visibility.Collapsed;else buildRows();
  }
- if(jobs.Count==0){var create=Btn("＋  Adicionar primeira tarefa",delegate{OpenEditor(null,group,false);});create.Foreground=purple;create.FontSize=13;panel.Children.Add(create);}
+ if(jobs.Count==0){var create=Btn("＋  Adicionar primeira tarefa",delegate{OpenEditor(null,group,false);});create.Foreground=purple;create.FontSize=13;contents.Children.Add(create);}
+ };
+ if(closed)contents.Visibility=Visibility.Collapsed;else populate();
  }
  if(d.jobs.Count==0&&d.categories.Count==0&&tab!=0){tab=0;Render();return;}
  if(list.Children.Count==0){
@@ -693,7 +726,7 @@ class Dia {
 
  [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr w,ref Pt p);
  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
- static void Log(string msg){try{File.AppendAllText(Path.Combine(Path.GetTempPath(),"MeuDia21.log"),msg+Environment.NewLine);}catch{}}
+ static void Log(string msg){try{File.AppendAllText(Path.Combine(Path.GetTempPath(),"MeuDia23.log"),msg+Environment.NewLine);}catch{}}
  static Screen Target(){
  Screen other=null;
  foreach(var m in Screen.AllScreens){
@@ -788,12 +821,25 @@ class Dia {
  Frost(); Log("Janela "+width+" x "+height+" · monitor "+m.DeviceName+" area "+r+" painel "+x+","+y+" visivel="+IsWindowVisible(source.Handle));
  if(!IsWindowVisible(source.Handle))throw new Exception("O Windows ocultou o painel. Verifique se os ícones da área de trabalho estão visíveis.");
  }
+ [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr w,int command);
+ void KeepClickable(){
+ // The Explorer icon list can move above the gadget after a desktop refresh.
+ // Raise only within the desktop parent, never above application windows.
+ if(source==null||source.IsDisposed||host==IntPtr.Zero)return;
+ var icons=FindWindowEx(host,IntPtr.Zero,"SysListView32",null);
+ if(icons==IntPtr.Zero)return;
+ for(var w=GetWindow(source.Handle,3);w!=IntPtr.Zero;w=GetWindow(w,3)){
+ if(w!=icons)continue;
+ SetWindowPos(source.Handle,IntPtr.Zero,0,0,0,0,0x13);
+ break;
+ }
+ }
  void Move(int left,int top){
  var p=new Pt{X=left,Y=top};RectI r;
  if(!ScreenToClient(host,ref p)||!GetClientRect(host,out r))throw new Exception("Área de trabalho indisponível.");
  if(p.X+width<=0||p.Y+height<=0||p.X>=r.R||p.Y>=r.B)throw new Exception("Monitor fora da área do Explorer.");
  bool first=backdropBrush==null;x=left;y=top;Crop();
- if(!SetWindowPos(source.Handle,IntPtr.Zero,p.X,p.Y,0,0,first?0x55u:0x15u))throw new Exception("Falha ao posicionar o painel.");
+ if(!SetWindowPos(source.Handle,IntPtr.Zero,p.X,p.Y,0,0,first?0x51u:0x15u))throw new Exception("Falha ao posicionar o painel.");
  }
  System.Windows.Forms.NotifyIcon tray;
  static string current=System.Reflection.Assembly.GetExecutingAssembly().Location;
@@ -840,7 +886,7 @@ class Dia {
  InstallUpdate(code);
  }catch(Exception ex){Log(ex.ToString());MessageBox.Show(ex.Message,"Meu Dia");}
  }
- const int ReleaseNumber=22;
+ const int ReleaseNumber=23;
  DispatcherTimer updates=new DispatcherTimer();
  bool checking;
  static dynamic Github(string route){
@@ -1008,6 +1054,9 @@ class Dia {
  source.Disposed+=delegate{Application.Current.Shutdown();};
  Application.Current.SessionEnding+=delegate{Save();};
  Locate(true);
+ var checkLayer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};
+ checkLayer.Tick+=delegate{KeepClickable();};checkLayer.Start();
+ Application.Current.Exit+=delegate{checkLayer.Stop();};
  // Wait for Windows to finish a wallpaper or display change before refreshing the cached image.
  var refresh=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(250)};
  refresh.Tick+=delegate{
@@ -1027,7 +1076,7 @@ class Dia {
  Microsoft.Win32.SystemEvents.UserPreferenceChanged-=preference;
  Microsoft.Win32.SystemEvents.DisplaySettingsChanged-=display;
  };
- tray=new System.Windows.Forms.NotifyIcon{Icon=System.Drawing.SystemIcons.Application,Text="Meu Dia 22",Visible=true};
+ tray=new System.Windows.Forms.NotifyIcon{Icon=System.Drawing.SystemIcons.Application,Text="Meu Dia 23",Visible=true};
  var options=new System.Windows.Forms.ContextMenu();
  updates.Interval=TimeSpan.FromMinutes(5);
  updates.Tick+=delegate{CheckUpdates(false);};
@@ -1064,8 +1113,8 @@ class Dia {
  if(!first){MessageBox.Show("Já existe uma versão aberta. Feche MeuDia.exe no Gerenciador de Tarefas e tente novamente.");return;}
  try{
  var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
- app.DispatcherUnhandledException+=(o,e)=>{Log(e.Exception.ToString());MessageBox.Show(e.Exception.Message,"Meu Dia 22");e.Handled=true;app.Shutdown();};instance=new Dia();app.Run();
+ app.DispatcherUnhandledException+=(o,e)=>{Log(e.Exception.ToString());MessageBox.Show(e.Exception.Message,"Meu Dia 23");e.Handled=true;app.Shutdown();};instance=new Dia();app.Run();
  }catch(Exception e){Log(e.ToString());MessageBox.Show(e.Message,"Meu Dia");}
  }}
 }
-// MeuDia-Signature: aK9imtcqjZ+WOFwvgezW9l8QtfGMwbtsV0awOBTpD5hW8MYhALBVaFxcBF2DJdzmlAucmv/JwEfXTO22L7ZANTq9EOThCM5nh8doKURzDo1mRDLhSscvGMvsSJiTsea3VguhAUB9CCOMXkEekZEG3NYbz2lVFBrpatOrnESnapiMRRaSdU2qBSc01fKxF02eBDJ7nfSlZ1CDlmp3e6Sw9RqJ1FSr3ejBPWzHwXR92Wc+ttGYJsH9orOXWax0CsDe8gfAVGo50JR2BKq3ufJhbTM7nOxgz6oN8pEg9YiKVCi3K9xfQIxKW/R0su/GWxa4t2MC2+BNayMc2KqbWSQOjeFPE/j7xQ28ge9f477z3ypUOJuc2rSG3qIeOTU/YnqiiU/1CqmHh36/gpKaoiQlonSlR30z4Nb/g7zOHa7Quy+hS7Q3j4XjlbWGCMnLYE9IVQZJOUGbIwzDjyLiq1KlbgkIK6Skns4Iwcv6/poQ8iVvsV1LsK5ItSewD+S/Ojty
+// MeuDia-Signature: rJ4Hvy+uQNIkgnHdV4ta/kQEsadsYbomrVQWMRwL9NP4ET1aQGIm212Uqr2h91Xd/O1A8QdL6of128QXvFakauOSmqTsq7CuO+REAfEKovwki0vLM4aZtQCcvmWbcpz8ljL0NxIZ8/nFZ1eZEpq2zTL1auIvKYjGwA7FFnGqufY2AaRpeFYPSRRVvWiqoSR+fdtos5kSuz0Rgo3r8InBH1BZxGMn2BKWWbd+OQhCK0co3+WKkNwggdNnKM97RII+D1JZu9Q4mHOTSdnOaydi3vV2MgCIsRdSjKNpJmLcq78mOv1RrJaJPUrjEJaDIRq/9IXX6kwMSfg7shEaIqXO7+di/stn2Ptm5Blf7byiMOgg466RCs4wUbGDaxLlfkW+fXbAp5PyIOcVpwo8Mw0tWjkcW366fU7F0Utu11Wkj2MVat7Wm+hMsKAU/wHTmaLAf+5BbU5TM29zKCryyzRPC77w71zdfOPAi1xbhygr3DRNhNq83Sb8GnYbZeHbkbIN
