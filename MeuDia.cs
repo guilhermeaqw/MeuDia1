@@ -114,7 +114,7 @@ class Dia {
 
  [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr w,ref Pt p);
  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
- static void Log(string msg){try{File.AppendAllText(Path.Combine(Path.GetTempPath(),"MeuDia12.log"),msg+Environment.NewLine);}catch{}}
+ static void Log(string msg){try{File.AppendAllText(Path.Combine(Path.GetTempPath(),"MeuDia13.log"),msg+Environment.NewLine);}catch{}}
  static Screen Target(){
  Screen other=null;
  foreach(var m in Screen.AllScreens){
@@ -202,10 +202,24 @@ class Dia {
  try{Link(Environment.SpecialFolder.Startup,"Meu Dia Portatil");status.Foreground=green;status.Text="Início automático ativado.";}
  catch{status.Text="Não foi possível criar o atalho de início.";}
  }
+ static void Snapshot(string path,string reason){
+ string dir=Path.Combine(Path.GetDirectoryName(path),"backups");
+ Directory.CreateDirectory(dir);
+ string dest=Path.Combine(dir,"dia-"+DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff")+"-"+reason+"-"+Guid.NewGuid().ToString("N")+".json");
+ var raw=File.ReadAllText(path);
+ var parsed=new JavaScriptSerializer().Deserialize<Data>(raw);
+ if(parsed==null||parsed.jobs==null)throw new IOException("Dados inválidos para backup.");
+ File.Copy(path,dest,false);
+ if(File.ReadAllText(dest)!=raw)throw new IOException("Falha ao conferir o backup.");
+ Log("Backup verificado: "+reason);
+ }
  void RestartWith(string exe){
  if(name.Text.Length>0||price.Text.Length>0){MessageBox.Show("Termine ou limpe a nova tarefa antes de reiniciar.");return;}
  Save();if(status.Text!="")return;
- if(exe!=current)File.Copy(file,file+".antes-de-atualizar",true);
+ if(exe!=current){
+ Snapshot(file,"antes-v"+ReleaseNumber);
+ File.Copy(file,file+".antes-de-atualizar",true);
+ }
  System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe,"--aguardar "+System.Diagnostics.Process.GetCurrentProcess().Id){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(exe)});
  Application.Current.Shutdown();
  }
@@ -220,7 +234,7 @@ class Dia {
  InstallUpdate(code);
  }catch(Exception ex){Log(ex.ToString());MessageBox.Show(ex.Message,"Meu Dia");}
  }
- const int ReleaseNumber=12;
+ const int ReleaseNumber=13;
  DispatcherTimer updates=new DispatcherTimer();
  bool checking;
  static dynamic Github(string route){
@@ -302,7 +316,20 @@ class Dia {
  for(int i=0;i<20 && host==IntPtr.Zero;i++){host=Desktop();if(host==IntPtr.Zero)System.Threading.Thread.Sleep(500);}
  if(host==IntPtr.Zero)throw new Exception("Área de trabalho indisponível. Tente novamente após o Windows iniciar.");
  Directory.CreateDirectory(Path.GetDirectoryName(file));
- if(File.Exists(file))d=json.Deserialize<Data>(File.ReadAllText(file));
+ if(File.Exists(file)){
+ string raw=File.ReadAllText(file);
+ d=json.Deserialize<Data>(raw);
+ if(d==null||d.jobs==null)throw new IOException("Dados inválidos. Arquivo preservado.");
+ try{
+ string before=file+".antes-de-atualizar";
+ if(File.Exists(before))Log("Cópia anterior presente. Conteúdo igual="+(File.ReadAllText(before)==raw));
+ string marker=Path.Combine(Path.GetDirectoryName(file),"backup-v"+ReleaseNumber+".ok");
+ if(!File.Exists(marker)){
+ Snapshot(file,"inicio-v"+ReleaseNumber);
+ File.WriteAllText(marker,"ok");
+ }
+ }catch(Exception err){Log("Erro de backup: "+err.GetType().Name);status.Text="Falha ao criar backup.";}
+ }
  double scale;
  using(var g=System.Drawing.Graphics.FromHwnd(IntPtr.Zero))scale=g.DpiX/96.0;
  width=(int)Math.Ceiling(352*scale);height=(int)Math.Ceiling(500*scale);
@@ -347,7 +374,7 @@ class Dia {
  source.Disposed+=delegate{Application.Current.Shutdown();};
  Application.Current.SessionEnding+=delegate{Save();};
  Locate(true);
- tray=new System.Windows.Forms.NotifyIcon{Icon=System.Drawing.SystemIcons.Application,Text="Meu Dia 12",Visible=true};
+ tray=new System.Windows.Forms.NotifyIcon{Icon=System.Drawing.SystemIcons.Application,Text="Meu Dia 13",Visible=true};
  var options=new System.Windows.Forms.ContextMenu();
  updates.Interval=TimeSpan.FromMinutes(5);
  updates.Tick+=delegate{CheckUpdates(false);};
@@ -384,8 +411,8 @@ class Dia {
  if(!first){MessageBox.Show("Já existe uma versão aberta. Feche MeuDia.exe no Gerenciador de Tarefas e tente novamente.");return;}
  try{
  var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
- app.DispatcherUnhandledException+=(o,e)=>{Log(e.Exception.ToString());MessageBox.Show(e.Exception.Message,"Meu Dia 12");e.Handled=true;app.Shutdown();};instance=new Dia();app.Run();
+ app.DispatcherUnhandledException+=(o,e)=>{Log(e.Exception.ToString());MessageBox.Show(e.Exception.Message,"Meu Dia 13");e.Handled=true;app.Shutdown();};instance=new Dia();app.Run();
  }catch(Exception e){Log(e.ToString());MessageBox.Show(e.Message,"Meu Dia");}
  }}
 }
-// MeuDia-Signature: bIWojFFC50VnVKjJ1OgAlb9pd1J/C6OTzgPf4cJdwt18++p5m45i1z0lCxvW8eCYa8TwXwooZscfe6nw3/MjPIvf6EZ9HzH1r7qFidrh1nbO04xQq2zTbrGucXYap+eMwy3koGvUC2YYWM8NPyeo9sPyXNHpKAcXseNLoyjM3GHodAacmqemsRW/Y6RIfWN6k7WQpwyrdi2aTw2dc67syjRmm1YbJvV+E5tUH4VHID3gsk7N5UDnwA0e0lUgfY9EofSSLSBrPOtx4gxniDUjj8UpcjQTcihjgcBndp7/vNcmvIgRB0Z83Po3aZ67g5B5PX6jtlkir2/FjiEfB6C1gTmUkT83L+7oGkPGGaofBR0Ew2kY5VCJN1krn/+VtsuT1aWoddVvsHtAgxCv8wHJUTGzA6Bj+MIORaqYJC1QD2/eGS8d0QD5mBCgiQfwsKNcAIG4wQ5IFvK6tYdWlb9sg8jfZ5Qc4VagmL/RrUllFjXJVDhXhbmQwM5PX9HGTXb5
+// MeuDia-Signature: tsAlt7x3yzl3okBDSkViA2FUgZX10vWwe/YrlmNJoP2mET9oFnea3Dq1imaP5J4tZLtFtOh0dmv6UIpYhpI2xrzhKrj284HzSdKLF/O6io1p0EJdYQQPjMGIVxGFWXT2i8b6jv28EQy/LVvIR3KvC0fM2nQ012jsVyTcwn2dfbI+1+pX15uXBj5mlImQrdimWyvvzqdG0jHRt9WTyFZk2i+wW4nSnlcBza9yU9y4PEwADMvpUTuJn471WNU1RrxsgFzIlPWDpZVni0zfnd0h/TF73HkQYB4CXBpEfx5D/Ftcw95Xu6itptVPuMsNwT7Vw8xdBjYVVa6RFlms4hKBks9Eo3Q73L4p4cUwIsebBP7Nz3WdYMhV7vNpr7v9wdPvLeZr/Tss0mIp2FaJKiMysD9jhrHMl7xxoXw7ajxtmmAL0ZbXVm18KCrK7icO1MSP+KpWAQQJcbU70NySJ75/i+p9rIun02D/+jbHEjIAX/fmwn3kfOG1uYg3rHIymbqe
