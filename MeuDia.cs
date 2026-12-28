@@ -323,7 +323,7 @@ class Dia {
  }
  Action releaseCategory;
  void Filter(string c,string child){
- selectedCat=c;selectedSub=child;Compact();Render();Rise(list);board.ScrollToTop();
+ selectedCat=c;selectedSub=child;Compact();Render();EnterList();board.ScrollToTop();
  }
  Button PickFilter(bool child){
  string active=child?selectedSub:selectedCat;
@@ -377,7 +377,14 @@ class Dia {
  Border surface;
  ScaleTransform zoomPanel=new ScaleTransform();
  bool resizing;
- Border side=new Border{Background=Ink("#151517"),BorderBrush=Ink("#2CFFFFFF"),BorderThickness=new Thickness(0,0,1,0),CornerRadius=new CornerRadius(23,0,0,23),Padding=new Thickness(8,10,8,10)};
+ class SidePanel:Border{
+ public Action<double> WidthChanged;
+ protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e){
+ base.OnPropertyChanged(e);
+ if(e.Property==WidthProperty&&WidthChanged!=null)WidthChanged((double)e.NewValue);
+ }
+ }
+ SidePanel side=new SidePanel{ClipToBounds=true,Background=Ink("#151517"),BorderBrush=Ink("#2CFFFFFF"),BorderThickness=new Thickness(0,0,1,0),CornerRadius=new CornerRadius(23,0,0,23),Padding=new Thickness(8,10,8,10)};
  bool expanded;
  Button sideSwitch;
  StackPanel shortcuts=new StackPanel();
@@ -406,7 +413,7 @@ class Dia {
  Border Rule(){return new Border{Height=1,Margin=new Thickness(5,8,5,8),Background=Ink("#20FFFFFF")};}
  void BuildSide(Button find,Button more){
  var column=new DockPanel();side.Child=column;
- sideSwitch=Btn("",delegate{d.sidebar=expanded?"small":"wide";FitPanel();Save();});
+ sideSwitch=Btn("",delegate{d.sidebar=expanded?"small":"wide";FitPanel(true);Save();});
  sideSwitch.Height=34;sideSwitch.Background=Brushes.Transparent;sideSwitch.Margin=new Thickness(0);sideSwitch.Padding=new Thickness(0);
  sideSwitch.HorizontalContentAlignment=HorizontalAlignment.Stretch;
  var brand=new DockPanel();sideSwitch.Content=brand;
@@ -424,10 +431,10 @@ class Dia {
  var track=new Grid{Margin=new Thickness(0,8,0,0)};selector.RenderTransform=slide;track.Children.Add(selector);track.Children.Add(tabs);items.Children.Add(track);
  string[] labels={"Todas","Pendentes","Concluídas"};
  string[] icons={"\uE8FD","\uE823","\uE930"};
- for(int i=0;i<3;i++){int k=i;tabs.Children.Add(Nav(icons[i],labels[i],delegate{tab=k;Render();Rise(list);board.ScrollToTop();}));}
+ for(int i=0;i<3;i++){int k=i;tabs.Children.Add(Nav(icons[i],labels[i],delegate{if(tab==k){board.ScrollToTop();return;}tab=k;Render();EnterList();board.ScrollToTop();}));}
  items.Children.Add(Nav("\uE70B","Notas",delegate{
- showNotes=!showNotes;notesArea.Visibility=showNotes?Visibility.Visible:Visibility.Collapsed;
- if(showNotes){Rise(notesArea);notes.Focus();notes.Dispatcher.BeginInvoke(DispatcherPriority.Input,new Action(delegate{if(showNotes)notes.BringIntoView();}));}
+ showNotes=!showNotes;FoldMotion(notesArea,!showNotes,null);
+ if(showNotes){notes.Focus();notes.Dispatcher.BeginInvoke(DispatcherPriority.Input,new Action(delegate{if(showNotes)notes.BringIntoView();}));}
  }));
  items.Children.Add(Rule());items.Children.Add(filters);
  items.Children.Add(shortcuts);UpdateSide();
@@ -445,14 +452,30 @@ class Dia {
  line.Children.Add(Label(group,12,Same(selectedCat,key)?green:muted));link.Content=line;shortcuts.Children.Add(link);
  }
  }
- void FitPanel(){
+ void ScaleToSide(double current){
+ // Keep the physical bounds fixed while the sidebar and content share the available width.
  double w=width/dpi,h=height/dpi;
- bool wide=d.sidebar=="wide"||(d.sidebar!="small"&&w>=484);
- double z=Math.Min(1,w/(wide?484.0:408.0));
- side.Width=wide?144:52;
- if(wide!=expanded){expanded=wide;UpdateSide();}
+ double z=Math.Min(1,w/(408+76*(current-52)/92));
  zoomPanel.ScaleX=zoomPanel.ScaleY=z;
  surface.Width=w/z;surface.Height=h/z;
+ }
+ void FitPanel(bool animate=false){
+ double w=width/dpi,h=height/dpi;
+ bool wide=d.sidebar=="wide"||(d.sidebar!="small"&&w>=484);
+ double from=side.Width,to=wide?144:52;
+ side.WidthChanged=ScaleToSide;
+ side.BeginAnimation(FrameworkElement.WidthProperty,null);
+ side.Width=to;
+ if(wide!=expanded){expanded=wide;UpdateSide();}
+ if(animate&&SystemParameters.ClientAreaAnimation&&!double.IsNaN(from)&&Math.Abs(from-to)>1){
+ var move=Ease(to,wide?270:220);move.From=from;move.FillBehavior=FillBehavior.Stop;
+ side.BeginAnimation(FrameworkElement.WidthProperty,move);
+ if(wide){
+ foreach(var label in navLabels)FadeIn(label,65);
+ FadeIn(shortcuts,85);
+ }
+ }
+ ScaleToSide(side.Width);
  d.panelW=w;d.panelH=h;
  cropX=int.MinValue;Crop();
  }
@@ -474,7 +497,7 @@ class Dia {
  var grip=new Border{Width=27,Height=25,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Bottom,Background=Brushes.Transparent,Margin=new Thickness(0,0,4,4),Cursor=System.Windows.Input.Cursors.SizeNWSE,ToolTip="Arraste para redimensionar · clique duas vezes para restaurar"};
  var mark=new System.Windows.Shapes.Path{Data=Geometry.Parse("M 2,13 L 13,2 M 8,13 L 13,8"),Stroke=muted,StrokeThickness=1.6,StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center,Opacity=.65};
  grip.Child=mark;box.Children.Add(grip);
- grip.MouseEnter+=delegate{mark.Stroke=purple;mark.Opacity=1;};grip.MouseLeave+=delegate{mark.Stroke=muted;mark.Opacity=.65;};
+ grip.MouseEnter+=delegate{mark.Stroke=purple;mark.BeginAnimation(UIElement.OpacityProperty,Ease(1,140));};grip.MouseLeave+=delegate{mark.Stroke=muted;mark.BeginAnimation(UIElement.OpacityProperty,Ease(.65,180));};
  Pt begin=new Pt();int ow=0,oh=0;
  grip.MouseLeftButtonDown+=(o,e)=>{
  e.Handled=true;
@@ -623,9 +646,15 @@ class Dia {
  foreach(var b in new[]{pill}){DockPanel.SetDock(b,Dock.Right);row.Children.Add(b);}
  row.Children.Add(done);row.Children.Add(edit);
  if(j==changedTask){Pulse(line);PulseStatus(pill);}
- var taskRow=Tile(row,Brushes.Transparent,10,0);
- taskRow.MouseEnter+=delegate{taskRow.Background=Ink("#0EFFFFFF");};
- taskRow.MouseLeave+=delegate{taskRow.Background=Brushes.Transparent;};
+ var tint=new SolidColorBrush(Colors.White){Opacity=0};
+ var taskRow=Tile(row,tint,10,0);
+ taskRow.MouseEnter+=delegate{tint.BeginAnimation(Brush.OpacityProperty,Ease(.068,130));};
+ taskRow.MouseLeave+=delegate{tint.BeginAnimation(Brush.OpacityProperty,Ease(0,195));};
+ if(j==changedTask&&SystemParameters.ClientAreaAnimation){
+ var flash=Ease(0,440);flash.From=.14;flash.FillBehavior=FillBehavior.Stop;
+ tint.BeginAnimation(Brush.OpacityProperty,flash);
+ if(stage==3)CheckMotion(done);
+ }
  p.Children.Add(taskRow);
  }
  static LinearGradientBrush Spectrum(){
@@ -675,22 +704,61 @@ class Dia {
  if(PressChanged!=null)PressChanged();
  }
  }
+ static void CheckMotion(Button button){
+ var glyph=button.Content;
+ var mark=new System.Windows.Shapes.Path{
+ Data=Geometry.Parse("M 1,8 L 6,13 L 16,3"),Stroke=button.Foreground,StrokeThickness=1.8,
+ StrokeLineJoin=PenLineJoin.Round,StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round,
+ StrokeDashArray=new DoubleCollection{13,13},Width=18,Height=16
+ };
+ button.Content=mark;
+ var draw=Ease(0,280);draw.From=13;
+ draw.Completed+=delegate{button.Content=glyph;};
+ mark.BeginAnimation(System.Windows.Shapes.Shape.StrokeDashOffsetProperty,draw);
+ }
  static void PulseStatus(Button pill){
  if(!SystemParameters.ClientAreaAnimation)return;
- var light=Glow(.0);light.Color=((SolidColorBrush)pill.Foreground).Color;pill.Effect=light;
- var fade=Ease(0,480);fade.From=.8;fade.Completed+=delegate{pill.Effect=null;};
+ var light=Glow(.0);light.Color=((SolidColorBrush)pill.Background).Color;pill.Effect=light;
+ var fade=Ease(0,480);fade.From=.52;fade.Completed+=delegate{pill.Effect=null;};
  light.BeginAnimation(System.Windows.Media.Effects.DropShadowEffect.OpacityProperty,fade);
  }
  static void Pulse(FrameworkElement element){
  if(!SystemParameters.ClientAreaAnimation)return;
  var scale=new ScaleTransform();element.RenderTransformOrigin=new Point(.5,.5);element.RenderTransform=scale;
- var pop=Settle(1,330);pop.From=.82;pop.FillBehavior=FillBehavior.Stop;
+ var pop=Settle(1,295);pop.From=.94;pop.FillBehavior=FillBehavior.Stop;
  scale.BeginAnimation(ScaleTransform.ScaleXProperty,pop);scale.BeginAnimation(ScaleTransform.ScaleYProperty,pop);
  }
  Job changedTask;
  void TaskChanged(Job job){
  Save();changedTask=job;
  try{Render();}finally{changedTask=null;}
+ }
+ TextBlock Chevron(bool closed,int size){
+ var glyph=Label("\uE70D",size,muted);
+ glyph.RenderTransformOrigin=new Point(.5,.5);
+ glyph.RenderTransform=new RotateTransform(closed?-90:0);
+ return glyph;
+ }
+ static void Turn(TextBlock glyph,bool closed){
+ var turn=(RotateTransform)glyph.RenderTransform;
+ turn.BeginAnimation(RotateTransform.AngleProperty,Settle(closed?-90:0,closed?210:270));
+ }
+ static void FadeIn(FrameworkElement el,int delay){
+ var fade=Ease(1,165);fade.From=0;fade.BeginTime=TimeSpan.FromMilliseconds(delay);fade.FillBehavior=FillBehavior.Stop;
+ el.Opacity=0;
+ fade.Completed+=delegate{el.Opacity=1;};
+ el.BeginAnimation(UIElement.OpacityProperty,fade);
+ }
+ void EnterList(){
+ if(!SystemParameters.ClientAreaAnimation)return;
+ // Limit the cascade to the first visible cards, even for very large projects.
+ for(int i=0;i<Math.Min(5,list.Children.Count);i++){
+ var card=(FrameworkElement)list.Children[i];
+ var shift=new TranslateTransform();card.RenderTransform=shift;
+ var move=Ease(0,210);move.From=7;move.BeginTime=TimeSpan.FromMilliseconds(i*24);
+ shift.BeginAnimation(TranslateTransform.YProperty,move);
+ FadeIn(card,i*24);
+ }
  }
  static void Rise(FrameworkElement el){
  if(!SystemParameters.ClientAreaAnimation)return;
@@ -724,31 +792,43 @@ class Dia {
  progress.Children.Add(new Border{Background=Ink("#26FFFFFF"),CornerRadius=new CornerRadius(10)});
  fill=new Border{HorizontalAlignment=HorizontalAlignment.Left,Width=0,CornerRadius=new CornerRadius(10),Background=Spectrum(),Effect=Glow(.48)};
  progress.Children.Add(fill);
- progress.SizeChanged+=delegate{fill.BeginAnimation(FrameworkElement.WidthProperty,Ease(progress.ActualWidth*fraction,430));};
+ progress.SizeChanged+=(sender,args)=>{
+ if(args.PreviousSize.Width==0){fill.BeginAnimation(FrameworkElement.WidthProperty,Ease(progress.ActualWidth*fraction,380));return;}
+ fill.BeginAnimation(FrameworkElement.WidthProperty,null);fill.Width=progress.ActualWidth*fraction;
+ };
  }
- fraction=value;progress.ToolTip=percent.Text+" concluído";
- fill.BeginAnimation(FrameworkElement.WidthProperty,Ease(progress.ActualWidth*fraction,430));
+ progress.ToolTip=percent.Text+" concluído";
+ if(fraction==value)return;
+ fraction=value;
+ fill.BeginAnimation(FrameworkElement.WidthProperty,Ease(progress.ActualWidth*fraction,380));
  }
  // Animate the body alone so the header remains clickable, including mid-transition.
- static void FoldMotion(StackPanel body,bool collapse,Action populate){
+ bool searchOpen;
+ void ToggleSearch(bool open){
+ searchOpen=open;
+ FoldMotion(searchBox,!open,null);
+ if(open){board.ScrollToTop();search.Focus();}else search.Clear();
+ }
+ static void FoldMotion(FrameworkElement body,bool collapse,Action populate){
  var transition=new object();body.Tag=transition;
  double from=body.Visibility==Visibility.Collapsed?0:double.IsNaN(body.Height)?body.ActualHeight:body.Height;
  double alpha=body.Visibility==Visibility.Collapsed?0:body.Opacity;
  body.BeginAnimation(FrameworkElement.HeightProperty,null);
  body.BeginAnimation(UIElement.OpacityProperty,null);
  body.Height=double.NaN;
- body.Visibility=Visibility.Visible;
- if(!collapse&&body.Children.Count==0)populate();
+ body.Visibility=Visibility.Visible;body.IsHitTestVisible=!collapse;
+ var group=body as StackPanel;
+ if(!collapse&&populate!=null&&group.Children.Count==0)populate();
  body.ClipToBounds=true;
  Action finish=delegate{
  body.ClipToBounds=false;
  body.Visibility=collapse?Visibility.Collapsed:Visibility.Visible;
- if(collapse)body.Children.Clear();
+ if(collapse&&populate!=null)group.Children.Clear();
  body.Height=double.NaN;
  };
  if(!SystemParameters.ClientAreaAnimation){finish();return;}
  body.Measure(new Size(Math.Max(1,((FrameworkElement)body.Parent).ActualWidth),double.PositiveInfinity));
- double to=collapse?0:body.DesiredSize.Height;
+ double to=collapse?0:Math.Max(0,body.DesiredSize.Height-body.Margin.Top-body.Margin.Bottom);
  if(Math.Abs(to-from)<.5){finish();return;}
  var size=Ease(to,collapse?195:280);size.From=from;
  var fade=Ease(collapse?0:1,collapse?175:235);fade.From=alpha;
@@ -821,11 +901,11 @@ class Dia {
  foreach(FrameworkElement el in new FrameworkElement[]{plus,badge,rename}){DockPanel.SetDock(el,Dock.Right);header.Children.Add(el);}
  var contents=new StackPanel();panel.Children.Add(contents);
  Action populate=null;
- var arrow=Label(closed?"\uE76C":"\uE70D",10,muted);
+ var arrow=Chevron(closed,10);
  var main=Btn("",delegate{
  closed=!closed;
  Remember(group,null,closed);Save();
- arrow.Text=closed?"\uE76C":"\uE70D";
+ Turn(arrow,closed);
  FoldMotion(contents,closed,populate);
  });
  main.HorizontalContentAlignment=HorizontalAlignment.Stretch;main.Padding=new Thickness(0);main.Background=Brushes.Transparent;main.ToolTip=label;
@@ -853,13 +933,13 @@ class Dia {
  var small=Label(subset.FindAll(Done).Count+"/"+subset.Count,11,muted);
  small.Margin=new Thickness(5,0,8,0);DockPanel.SetDock(small,Dock.Right);strip.Children.Add(small);
  var title=section==""?"Sem subprojeto":section;
- var caption=Label(shut?"\uE76C":"\uE70D",9,muted);
+ var caption=Chevron(shut,9);
  caption.FontFamily=new FontFamily("Segoe MDL2 Assets");caption.Margin=new Thickness(0,0,8,0);
  var sectionName=new DockPanel();sectionName.Children.Add(caption);sectionName.Children.Add(Label(title,13,muted,true));
  var toggle=Btn("",delegate{
  shut=!shut;
  Remember(group,section,shut);Save();
- caption.Text=shut?"\uE76C":"\uE70D";
+ Turn(caption,shut);
  FoldMotion(rows,shut,buildRows);
  });
  toggle.ToolTip=title;toggle.Background=Brushes.Transparent;toggle.HorizontalContentAlignment=HorizontalAlignment.Stretch;toggle.Padding=new Thickness(3,3,0,3);
@@ -901,7 +981,7 @@ class Dia {
 
  [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr w,ref Pt p);
  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
- static void Log(string msg){try{File.AppendAllText(Path.Combine(Path.GetTempPath(),"MeuDia25.log"),msg+Environment.NewLine);}catch{}}
+ static void Log(string msg){try{File.AppendAllText(Path.Combine(Path.GetTempPath(),"MeuDia26.log"),msg+Environment.NewLine);}catch{}}
  static Screen Target(){
  Screen other=null;
  foreach(var m in Screen.AllScreens){
@@ -1062,7 +1142,7 @@ class Dia {
  InstallUpdate(code);
  }catch(Exception ex){Log(ex.ToString());MessageBox.Show(ex.Message,"Meu Dia");}
  }
- const int ReleaseNumber=25;
+ const int ReleaseNumber=26;
  DispatcherTimer updates=new DispatcherTimer();
  bool checking;
  static dynamic Github(string route){
@@ -1203,11 +1283,9 @@ class Dia {
  name.MaxLength=180;categoryName.MaxLength=60;price.MaxLength=12;
  search.TextChanged+=delegate{Render();board.ScrollToTop();};
  var find=Nav("\uE721","Buscar",delegate{
- bool open=searchBox.Visibility!=Visibility.Visible;
- searchBox.Visibility=open?Visibility.Visible:Visibility.Collapsed;
- if(open){board.ScrollToTop();Rise(searchBox);search.Focus();}else search.Clear();
+ ToggleSearch(!searchOpen);
  });
- var findPanel=new DockPanel();var clear=Icon("\uE711","Fechar busca",delegate{search.Clear();searchBox.Visibility=Visibility.Collapsed;ResizeBoard();});DockPanel.SetDock(clear,Dock.Right);findPanel.Children.Add(clear);findPanel.Children.Add(Label("  Buscar ",12,muted));findPanel.Children.Add(search);
+ var findPanel=new DockPanel();var clear=Icon("\uE711","Fechar busca",delegate{ToggleSearch(false);});DockPanel.SetDock(clear,Dock.Right);findPanel.Children.Add(clear);findPanel.Children.Add(Label("  Buscar ",12,muted));findPanel.Children.Add(search);
  searchBox=Tile(findPanel,Ink("#24252A"),9,3);searchBox.Visibility=Visibility.Collapsed;searchBox.Margin=new Thickness(0,8,0,0);
  filters=Nav("\uE710","Novo projeto",delegate{OpenEditor(null,null,true);});
  BuildSide(find,more);
@@ -1255,7 +1333,7 @@ class Dia {
  Microsoft.Win32.SystemEvents.UserPreferenceChanged-=preference;
  Microsoft.Win32.SystemEvents.DisplaySettingsChanged-=display;
  };
- tray=new System.Windows.Forms.NotifyIcon{Icon=System.Drawing.SystemIcons.Application,Text="Meu Dia 25",Visible=true};
+ tray=new System.Windows.Forms.NotifyIcon{Icon=System.Drawing.SystemIcons.Application,Text="Meu Dia 26",Visible=true};
  var options=new System.Windows.Forms.ContextMenu();
  updates.Interval=TimeSpan.FromMinutes(5);
  updates.Tick+=delegate{CheckUpdates(false);};
@@ -1292,8 +1370,8 @@ class Dia {
  if(!first){MessageBox.Show("Já existe uma versão aberta. Feche MeuDia.exe no Gerenciador de Tarefas e tente novamente.");return;}
  try{
  var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
- app.DispatcherUnhandledException+=(o,e)=>{Log(e.Exception.ToString());MessageBox.Show(e.Exception.Message,"Meu Dia 25");e.Handled=true;app.Shutdown();};instance=new Dia();app.Run();
+ app.DispatcherUnhandledException+=(o,e)=>{Log(e.Exception.ToString());MessageBox.Show(e.Exception.Message,"Meu Dia 26");e.Handled=true;app.Shutdown();};instance=new Dia();app.Run();
  }catch(Exception e){Log(e.ToString());MessageBox.Show(e.Message,"Meu Dia");}
  }}
 }
-// MeuDia-Signature: ej1R2Q585rFXhMaDh0jLCc9OJ9lp1NIi81H8sgjDghKUXdfhbOOhgp+Qs6HlJ7NNfrT51xHFp6k2+7R9CRwsu7y13yxhP4nLiRh0wagkw6ct7jGiC6ctcSyadTBCvqx+06OrRZJPdjnSrBASWP4m8r51F9MEVTvGqlqeSSzCaCqZUbTMf0WIunXxrEL4eaBbNfSYiT6t06pXcPFCBZLT6MR7feoWFghXVxTUIfH2fd5VU68KByDM47N1Ne2bLFKO/Q7kKyyEce82Zr+Iv8avHxlxd6Bd9oVUNwDCixFDX1S8vUIov4RNFIFY+DrMIO3nuLn0vYmrU2MdZfE9gHNbGCVVz2+zpra1/amTrtxD51emyi4hWPKgsjCS2hYuXB9FS4V+GL1OfMbt+5512ADE/JSPk6itLatZjwBE7nWtlW/6QLBhIs216dyfcP3lpjHyzhjmKl09gH+e4CQaQbXd41M8Eff2BZtCp9MPYl/KAkd5nFyUeHugrgJ2kSUp0Vyt
+// MeuDia-Signature: Ejs3fDzgxLDAlaRgCEFj4CLePVswXragx5dl+smPAHmrhZWN1WIfjNcxpvt6gnlIPuDrjcSdGwM1WdhpNagtXEZY0h2RMOr0KTaxbzGI5A8te2Eisdjw1wsw2pR9jarKvfkP55wETM5YooLi8+vEN2dOyXlpNcAYZ2stLM/EdJuSyvrimPe2/CCDHLtiU8ZBnRxCeLtkAHjgpSFMSUhz0ONWYRPLfdSYcTHQ0P7PLdGPPcA24e/+ZGqi1N9UggV5DgCsolLdM++vowGvcHPhS+kQXSPpc1FQvZlvb05mgT0AYz82FBzOPfcSIzzsefDaOiAMjIqsiVSApC6rV4OwL3CP6dqZp41vl1zMgjseG+tsJ2l53+MLUTBK0XsTMIrjrxi8fueuKBzvECYAxYgv/dTm6NiJTawfT6FJhA+pJAfk9yMDeoNuzLEeGZrrbEkqRYWCmT9T5d5lFXvR48VKzf532kVPJW9Gs22yhhsoKAxcC+ifUDflk1ABPnC00Th3
